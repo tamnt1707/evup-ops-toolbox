@@ -13,6 +13,22 @@ struct Choice {
     port: Option<u16>,
 }
 
+thread_local! {
+    /// Tên do app tự điền lần cuối; chỉ ghi đè tên khi nó còn trống hoặc vẫn là tên tự điền đó.
+    static AUTO_NAME: std::cell::RefCell<String> = const { std::cell::RefCell::new(String::new()) };
+}
+
+fn autofill_name(g: &TunnelForm<'_>, name: &str) {
+    let cur = g.get_name().to_string();
+    AUTO_NAME.with(|a| {
+        let mut a = a.borrow_mut();
+        if cur.trim().is_empty() || cur == *a {
+            g.set_name(name.into());
+            *a = name.to_string();
+        }
+    });
+}
+
 type Pending = Arc<Mutex<(String, Vec<Choice>)>>;
 
 fn summary(t: &TunnelSpec) -> String {
@@ -222,6 +238,7 @@ fn pick(ui: &AppWindow, ctl: &Controller, pending: &Pending, i: usize) {
     match what.as_str() {
         "ns" => g.set_ns(choice.value.into()),
         "res" => {
+            autofill_name(&g, &choice.name);
             g.set_resource(choice.value.into());
             fill_ports(false);
         }
@@ -230,6 +247,7 @@ fn pick(ui: &AppWindow, ctl: &Controller, pending: &Pending, i: usize) {
             g.set_instance_name(choice.name.into());
         }
         "rds" => {
+            autofill_name(&g, &choice.name);
             g.set_host(choice.value.into());
             fill_ports(true);
         }
@@ -248,6 +266,7 @@ fn open_new(ui: &AppWindow, ctl: &Controller) {
     let g = ui.global::<TunnelForm>();
     let s = ctl.snapshot();
     let sel = s.selected.as_deref().and_then(|n| s.profiles.iter().position(|(p, _)| p.name == n)).unwrap_or(0);
+    AUTO_NAME.with(|a| a.borrow_mut().clear());
     g.set_id("".into());
     g.set_name("".into());
     g.set_type_index(0);
