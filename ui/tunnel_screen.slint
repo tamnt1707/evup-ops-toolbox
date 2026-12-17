@@ -149,7 +149,12 @@ export component TunnelScreen inherits Rectangle {
                     spacing: 10px;
                     HorizontalLayout {
                         spacing: 10px;
-                        Field { label: "AWS profile"; ComboBox { model: TunnelForm.profile-options; current-index <=> TunnelForm.profile-index; selected => { TunnelForm.profile-changed(); } } }
+                        Field {
+                            label: "AWS profile";
+                            // Một profile thì không cần dropdown (popup một mục của Slint hiện thanh cuộn thừa).
+                            if TunnelForm.profile-options.length <= 1: LineEdit { read-only: true; text: TunnelForm.profile-options.length == 1 ? TunnelForm.profile-options[0] : "Chưa có profile"; }
+                            if TunnelForm.profile-options.length > 1: ComboBox { model: TunnelForm.profile-options; current-index <=> TunnelForm.profile-index; selected => { TunnelForm.profile-changed(); } }
+                        }
                         Field {
                             label: "Region";
                             LineEdit {
