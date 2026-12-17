@@ -15,7 +15,7 @@ impl std::fmt::Display for Error {
         match self {
             Error::Io(e) => write!(f, "io: {e}"),
             Error::Parse(s) => write!(f, "parse: {s}"),
-            Error::Command(s) => write!(f, "command: {s}"),
+            Error::Command(s) => write!(f, "{s}"),
             Error::Timeout => write!(f, "timeout"),
         }
     }

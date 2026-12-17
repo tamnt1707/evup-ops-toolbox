@@ -8,12 +8,12 @@ pub struct RemoveReport {
     pub credentials_changed: bool,
 }
 
-fn header_inner(line: &str) -> Option<&str> {
+pub(crate) fn header_inner(line: &str) -> Option<&str> {
     let t = line.trim();
     t.strip_prefix('[')?.strip_suffix(']').map(str::trim)
 }
 
-fn is_config_header_for(inner: &str, name: &str) -> bool {
+pub(crate) fn is_config_header_for(inner: &str, name: &str) -> bool {
     match inner.strip_prefix("profile") {
         Some(rest) if rest.starts_with(char::is_whitespace) => rest.trim() == name,
         _ => name == "default" && inner == "default",
@@ -71,7 +71,7 @@ pub fn backup_path(path: &Path) -> PathBuf {
     PathBuf::from(s)
 }
 
-fn read_opt(p: &Path) -> Result<Option<String>> {
+pub(crate) fn read_opt(p: &Path) -> Result<Option<String>> {
     match std::fs::read_to_string(p) {
         Ok(s) => Ok(Some(s)),
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(None),

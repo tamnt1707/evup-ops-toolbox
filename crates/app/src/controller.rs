@@ -1,6 +1,6 @@
 use crate::{envfile, AppState, Paths};
 use ops_aws::{LoginStatus, Profile};
-use ops_tunnel::{Bins, TunnelManager, TunnelSpec, TunnelStatus};
+use ops_tunnel::{Bins, Target, TunnelManager, TunnelSpec, TunnelStatus};
 use std::collections::HashMap;
 use std::sync::{Arc, Mutex};
 
@@ -270,6 +270,85 @@ impl Controller {
             Ok(_) => self.mutate(|s| s.error = Some(format!("không tìm thấy profile {name}"))),
             Err(e) => self.mutate(|s| s.error = Some(format!("xoá profile: {e}"))),
         }
+    }
+
+    /// Mô tả hệ quả của việc đổi tên, hiện trong hộp xác nhận.
+    pub fn rename_warning(&self, old: &str) -> String {
+        let s = self.snapshot();
+        let cfg = std::fs::read_to_string(&self.paths.aws_config).unwrap_or_default();
+        let mut msg = format!(
+            "Đổi tên section trong {} và {}. Bản sao lưu: *.ops-bak cùng thư mục.",
+            self.paths.aws_config.display(),
+            self.paths.aws_credentials.display()
+        );
+        let deps = ops_aws::dependents_in(&cfg, old);
+        if !deps.is_empty() {
+            msg.push_str(&format!(" source_profile của các profile này sẽ được sửa theo: {}.", deps.join(", ")));
+        }
+        let tunnels: Vec<&str> = s
+            .tunnels
+            .iter()
+            .filter(|(t, _)| matches!(&t.target, Target::Ssm { profile, .. } if profile == old))
+            .map(|(t, _)| t.name.as_str())
+            .collect();
+        if !tunnels.is_empty() {
+            msg.push_str(&format!(" Tunnel SSM dùng nó sẽ được cập nhật (và dừng nếu đang chạy): {}.", tunnels.join(", ")));
+        }
+        let ctxs: Vec<&str> = s.contexts.iter().filter(|c| c.aws_profile.as_deref() == Some(old)).map(|c| c.name.as_str()).collect();
+        if !ctxs.is_empty() {
+            msg.push_str(&format!(" Kube context vẫn trỏ tới tên cũ trong ~/.kube/config và sẽ không đăng nhập được cho tới khi bạn sửa: {}.", ctxs.join(", ")));
+        }
+        if s.selected.as_deref() == Some(old) {
+            msg.push_str(" Đây là profile đang chọn, file env sẽ ghi tên mới.");
+        }
+        msg
+    }
+
+    /// Đổi tên profile ở cả config và credentials; cập nhật profile đang chọn và các tunnel SSM dùng nó.
+    pub fn rename_profile(&self, old: &str, new: &str) -> Result<(), String> {
+        let new = new.trim();
+        ops_aws::rename_profile(&self.paths.aws_config, &self.paths.aws_credentials, old, new)?;
+        let mut result = Ok(());
+        if self.snapshot().selected.as_deref() == Some(old) {
+            match envfile::write_env(&self.paths.env_file, new) {
+                Ok(()) => self.mutate(|s| s.selected = Some(new.to_string())),
+                Err(e) => result = Err(format!("đã đổi tên nhưng không ghi được file env: {e}")),
+            }
+        }
+        let mut specs = self.current_specs();
+        let mut changed = false;
+        for t in &mut specs {
+            if let Target::Ssm { profile, .. } = &mut t.target {
+                if profile == old {
+                    self.tunnels.stop(&t.id);
+                    *profile = new.to_string();
+                    changed = true;
+                }
+            }
+        }
+        if changed {
+            match self.persist_tunnels(&specs) {
+                Ok(()) => {
+                    self.mutate(|s| s.tunnels = specs.into_iter().map(|t| (t, TunnelStatus::Stopped)).collect());
+                    self.refresh_tunnel_status();
+                }
+                Err(e) => result = Err(e),
+            }
+        }
+        self.refresh_all();
+        result
+    }
+
+    pub fn add_sso_profile(&self, spec: &ops_aws::SsoSpec) -> Result<(), String> {
+        ops_aws::add_sso_profile(&self.paths.aws_config, &self.paths.aws_credentials, spec)?;
+        self.refresh_all();
+        Ok(())
+    }
+
+    pub fn add_static_profile(&self, name: &str, key_id: &str, secret: &str, region: &str) -> Result<(), String> {
+        ops_aws::add_static_profile(&self.paths.aws_config, &self.paths.aws_credentials, name, key_id, secret, region)?;
+        self.refresh_all();
+        Ok(())
     }
 
     fn persist_tunnels(&self, specs: &[TunnelSpec]) -> Result<(), String> {
@@ -708,5 +787,56 @@ mod tests {
         }
         assert!(f.c.save_tunnel(bad).unwrap_err().contains("Instance"));
         assert!(ops_tunnel::load_specs(&f.paths.tunnels_file).unwrap()[0].is_ssm());
+    }
+
+    #[test]
+    fn rename_profile_updates_files_selection_env_and_ssm_tunnels() {
+        let f = fx(KUBE);
+        f.c.refresh_all();
+        f.c.select_profile("dev");
+        let mut t = tspec("rds", free_port());
+        t.target = ops_tunnel::Target::Ssm {
+            profile: "dev".into(),
+            region: "r".into(),
+            instance_id: "i-0abc123".into(),
+            instance_name: "".into(),
+            host: "db.example.com".into(),
+        };
+        f.c.save_tunnel(t).unwrap();
+        assert!(f.c.rename_warning("dev").contains("rds") && f.c.rename_warning("dev").contains("rolep"));
+
+        f.c.rename_profile("dev", "prod-main").unwrap();
+        let s = f.c.snapshot();
+        let names: Vec<&str> = s.profiles.iter().map(|(p, _)| p.name.as_str()).collect();
+        assert!(names.contains(&"prod-main") && !names.contains(&"dev"));
+        assert_eq!(s.selected.as_deref(), Some("prod-main"));
+        assert!(std::fs::read_to_string(&f.paths.env_file).unwrap().contains("prod-main"));
+        assert!(std::fs::read_to_string(&f.paths.aws_config).unwrap().contains("source_profile = prod-main"));
+        assert!(matches!(&s.tunnels[0].0.target, ops_tunnel::Target::Ssm { profile, .. } if profile == "prod-main"));
+        assert!(matches!(&ops_tunnel::load_specs(&f.paths.tunnels_file).unwrap()[0].target, ops_tunnel::Target::Ssm { profile, .. } if profile == "prod-main"));
+
+        assert!(f.c.rename_profile("prod-main", "oauth").unwrap_err().contains("Đã có profile"));
+    }
+
+    #[test]
+    fn add_profiles_appear_in_the_list_and_secret_stays_out_of_state() {
+        let f = fx(KUBE);
+        f.c.refresh_all();
+        f.c.add_static_profile("ci", "AKIAIOSFODNN7EXAMPLE", "wJalrXUtnFEMI/K7MDENG/bPxRfiCYEXAMPLEKEY", "ap-northeast-1").unwrap();
+        let spec = ops_aws::SsoSpec {
+            name: "corp",
+            start_url: "https://corp.awsapps.com/start",
+            sso_region: "ap-northeast-1",
+            account_id: "123456789012",
+            role_name: "Admin",
+            region: "",
+        };
+        f.c.add_sso_profile(&spec).unwrap();
+        let s = f.c.snapshot();
+        let kinds: Vec<(String, ops_aws::ProfileKind)> = s.profiles.iter().map(|(p, _)| (p.name.clone(), p.kind)).collect();
+        assert!(kinds.contains(&("ci".into(), ops_aws::ProfileKind::Static)));
+        assert!(kinds.contains(&("corp".into(), ops_aws::ProfileKind::Sso)));
+        assert!(!format!("{:?}", s.profiles).contains("EXAMPLEKEY"));
+        assert!(f.c.add_sso_profile(&spec).unwrap_err().contains("Đã có profile"));
     }
 }
