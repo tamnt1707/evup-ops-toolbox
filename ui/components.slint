@@ -85,8 +85,10 @@ export component Card inherits Rectangle {
 export component PageHeader inherits HorizontalLayout {
     in property <string> title;
     in property <string> subtitle;
+    in property <string> action-text;
     callback refresh;
-    spacing: 10px;
+    callback action;
+    spacing: 8px;
     VerticalLayout {
         spacing: 2px;
         Text { text: root.title; font-size: 20px; font-weight: 700; color: Theme.text; }
@@ -96,6 +98,10 @@ export component PageHeader inherits HorizontalLayout {
     VerticalLayout {
         alignment: start;
         Btn { text: "Làm mới"; clicked => { root.refresh(); } }
+    }
+    if root.action-text != "": VerticalLayout {
+        alignment: start;
+        Btn { text: root.action-text; kind: 1; clicked => { root.action(); } }
     }
 }
 

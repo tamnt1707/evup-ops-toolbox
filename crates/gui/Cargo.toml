@@ -6,6 +6,7 @@ version.workspace = true
 [dependencies]
 ops-app = { version = "0.1.0", path = "../app" }
 ops-aws = { version = "0.1.0", path = "../aws" }
+ops-tunnel = { version = "0.1.0", path = "../tunnel" }
 slint = "1.19.1"
 
 [build-dependencies]

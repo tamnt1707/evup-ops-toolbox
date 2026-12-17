@@ -8,6 +8,7 @@ pub struct Paths {
     pub aws_credentials: PathBuf,
     pub kubeconfig: PathBuf,
     pub env_file: PathBuf,
+    pub tunnels_file: PathBuf,
 }
 
 impl Paths {
@@ -18,6 +19,7 @@ impl Paths {
             aws_credentials: home.join(".aws/credentials"),
             kubeconfig: pick_kubeconfig(kubeconfig_env().as_deref(), &home),
             env_file: home.join(".config/ops-toolbox/env"),
+            tunnels_file: home.join(".config/ops-toolbox/tunnels.json"),
         }
     }
 }
@@ -70,6 +72,7 @@ pub struct AppState {
     pub profiles: Vec<(Profile, LoginStatus)>,
     pub selected: Option<String>,
     pub contexts: Vec<Context>,
+    pub tunnels: Vec<(ops_tunnel::TunnelSpec, ops_tunnel::TunnelStatus)>,
     pub current_context: Option<String>,
     pub error: Option<String>,
 }

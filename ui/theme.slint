@@ -45,3 +45,12 @@ export struct ContextRow {
     profile: string,
     profile-status: int,
 }
+
+export struct TunnelRow {
+    id: string,
+    name: string,
+    summary: string,
+    ports: string,
+    status: int, // 0 đã dừng, 1 đang chạy, 2 lỗi, 3 đang kết nối
+    detail: string,
+}

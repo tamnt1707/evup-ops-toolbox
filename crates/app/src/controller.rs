@@ -1,5 +1,6 @@
 use crate::{envfile, AppState, Paths};
 use ops_aws::{LoginStatus, Profile};
+use ops_tunnel::{TunnelManager, TunnelSpec, TunnelStatus};
 use std::collections::HashMap;
 use std::sync::{Arc, Mutex};
 
@@ -18,6 +19,31 @@ pub struct Controller {
     /// Mỗi profile: (thế hệ check mới nhất, số check đang chạy).
     checks: Arc<Mutex<HashMap<String, (u64, usize)>>>,
     login: Login,
+    tunnels: Arc<TunnelManager>,
+}
+
+fn mutate_shared(state: &Arc<Mutex<AppState>>, on_change: &OnChange, f: impl FnOnce(&mut AppState)) {
+    let snap = {
+        let mut s = state.lock().unwrap();
+        f(&mut s);
+        s.version += 1;
+        s.clone()
+    };
+    on_change(snap);
+}
+
+fn make_tunnels(bin: String, state: &Arc<Mutex<AppState>>, on_change: &OnChange) -> Arc<TunnelManager> {
+    let (state, on_change) = (state.clone(), on_change.clone());
+    Arc::new(TunnelManager::new(
+        bin,
+        Arc::new(move |id, st| {
+            mutate_shared(&state, &on_change, |s| {
+                if let Some(e) = s.tunnels.iter_mut().find(|(t, _)| t.id == id) {
+                    e.1 = st.clone();
+                }
+            });
+        }),
+    ))
 }
 
 impl Controller {
@@ -34,9 +60,12 @@ impl Controller {
 
     /// Cho phép tiêm checker/spawner (test chạy đồng bộ, không gọi `aws` thật).
     pub fn with_parts(paths: Paths, checker: Checker, spawner: Spawner, on_change: OnChange) -> Self {
+        let state = Arc::new(Mutex::new(AppState::default()));
+        let tunnels = make_tunnels(ops_tunnel::resolve_kubectl(), &state, &on_change);
         Controller {
             paths,
-            state: Arc::new(Mutex::new(AppState::default())),
+            state,
+            tunnels,
             checker,
             spawner,
             on_change,
@@ -51,18 +80,18 @@ impl Controller {
         self
     }
 
+    /// Thay đường dẫn kubectl (test dùng kubectl giả). Gọi trước khi có tunnel nào chạy.
+    pub fn with_kubectl(mut self, bin: &str) -> Self {
+        self.tunnels = make_tunnels(bin.to_string(), &self.state, &self.on_change);
+        self
+    }
+
     pub fn snapshot(&self) -> AppState {
         self.state.lock().unwrap().clone()
     }
 
     fn mutate(&self, f: impl FnOnce(&mut AppState)) {
-        let snap = {
-            let mut s = self.state.lock().unwrap();
-            f(&mut s);
-            s.version += 1;
-            s.clone()
-        };
-        (self.on_change)(snap);
+        mutate_shared(&self.state, &self.on_change, f);
     }
 
     /// Nạp lại profile + context; check login các profile auto-check được.
@@ -70,6 +99,7 @@ impl Controller {
         let profiles = ops_aws::load_profiles(&self.paths.aws_config, &self.paths.aws_credentials);
         let kube = ops_k8s::load_kubeconfig(&self.paths.kubeconfig);
         let selected = envfile::read_env(&self.paths.env_file);
+        let specs = ops_tunnel::load_specs(&self.paths.tunnels_file);
         let mut errs = Vec::new();
         self.mutate(|s| {
             match profiles {
@@ -93,6 +123,10 @@ impl Controller {
                     s.current_context = k.current;
                 }
                 Err(e) => errs.push(format!("kube: {e}")),
+            }
+            match specs {
+                Ok(list) => s.tunnels = list.into_iter().map(|t| { let st = self.tunnels.status(&t.id); (t, st) }).collect(),
+                Err(e) => errs.push(format!("tunnels: {e}")),
             }
             s.selected = selected;
             s.error = (!errs.is_empty()).then(|| errs.join("; "));
@@ -233,6 +267,68 @@ impl Controller {
         }
     }
 
+    fn persist_tunnels(&self, specs: &[TunnelSpec]) -> Result<(), String> {
+        ops_tunnel::save_specs(&self.paths.tunnels_file, specs).map_err(|e| format!("không lưu được tunnels.json: {e}"))
+    }
+
+    fn current_specs(&self) -> Vec<TunnelSpec> {
+        self.snapshot().tunnels.into_iter().map(|(t, _)| t).collect()
+    }
+
+    /// Thêm mới (id rỗng) hoặc sửa tunnel. Lỗi trả về để form hiển thị; tunnel đang chạy bị dừng khi sửa.
+    pub fn save_tunnel(&self, mut spec: TunnelSpec) -> Result<(), String> {
+        if spec.id.is_empty() {
+            spec.id = ops_tunnel::new_id();
+        }
+        let mut specs = self.current_specs();
+        let others: Vec<TunnelSpec> = specs.iter().filter(|t| t.id != spec.id).cloned().collect();
+        ops_tunnel::validate(&spec, &others)?;
+        self.tunnels.stop(&spec.id);
+        match specs.iter_mut().find(|t| t.id == spec.id) {
+            Some(old) => *old = spec.clone(),
+            None => specs.push(spec.clone()),
+        }
+        self.persist_tunnels(&specs)?;
+        self.mutate(|s| s.tunnels = specs.into_iter().map(|t| (t, TunnelStatus::Stopped)).collect());
+        self.refresh_tunnel_status();
+        Ok(())
+    }
+
+    /// Đồng bộ trạng thái hiển thị với manager (sau khi lưu/sửa danh sách).
+    fn refresh_tunnel_status(&self) {
+        let mgr = self.tunnels.clone();
+        self.mutate(|s| {
+            for (t, st) in s.tunnels.iter_mut() {
+                *st = mgr.status(&t.id);
+            }
+        });
+    }
+
+    pub fn delete_tunnel(&self, id: &str) {
+        self.tunnels.stop(id);
+        let specs: Vec<TunnelSpec> = self.current_specs().into_iter().filter(|t| t.id != id).collect();
+        match self.persist_tunnels(&specs) {
+            Ok(()) => self.mutate(|s| s.tunnels.retain(|(t, _)| t.id != id)),
+            Err(e) => self.mutate(|s| s.error = Some(e)),
+        }
+    }
+
+    pub fn start_tunnel(&self, id: &str) {
+        let Some(spec) = self.current_specs().into_iter().find(|t| t.id == id) else { return };
+        match self.tunnels.start(&spec) {
+            Ok(()) => self.mutate(|s| s.error = None),
+            Err(e) => self.mutate(|s| s.error = Some(e)),
+        }
+    }
+
+    pub fn stop_tunnel(&self, id: &str) {
+        self.tunnels.stop(id);
+    }
+
+    pub fn stop_all_tunnels(&self) {
+        self.tunnels.stop_all();
+    }
+
     pub fn set_default_context(&self, name: &str) {
         match ops_k8s::set_current_context(&self.paths.kubeconfig, name) {
             Ok(()) => self.mutate(|s| s.current_context = Some(name.to_string())),
@@ -279,6 +375,7 @@ mod tests {
             aws_credentials: r.join("credentials"),
             kubeconfig: r.join("kube"),
             env_file: r.join("cfg/ops/env"),
+            tunnels_file: r.join("cfg/ops/tunnels.json"),
         };
         let calls = Arc::new(Mutex::new(Vec::new()));
         let changes = Arc::new(AtomicUsize::new(0));
@@ -367,6 +464,7 @@ mod tests {
             aws_credentials: d.path().join("b"),
             kubeconfig: d.path().join("c"),
             env_file: d.path().join("e"),
+            tunnels_file: d.path().join("t.json"),
         };
         let c = Controller::with_parts(p, Arc::new(|_| LoginStatus::Unknown), Arc::new(|f| f()), Arc::new(|_| {}));
         c.refresh_all();
@@ -384,6 +482,7 @@ mod tests {
             aws_credentials: r.join("nope"),
             kubeconfig: r.join("nope2"),
             env_file: r.join("env"),
+            tunnels_file: r.join("tunnels.json"),
         };
         let queue: Arc<Mutex<Vec<Box<dyn FnOnce() + Send>>>> = Arc::new(Mutex::new(Vec::new()));
         let results = Arc::new(Mutex::new(vec![
@@ -477,5 +576,106 @@ mod tests {
         f.c.delete_profile("nope");
         assert!(f.c.snapshot().error.unwrap().contains("nope"));
         assert_eq!(std::fs::read_to_string(&f.paths.aws_config).unwrap(), before);
+    }
+
+    fn tspec(name: &str, local: u16) -> TunnelSpec {
+        TunnelSpec {
+            id: String::new(),
+            name: name.into(),
+            context: None,
+            namespace: "app".into(),
+            kind: ops_tunnel::Kind::Svc,
+            resource: "postgres".into(),
+            local_port: local,
+            remote_port: 5432,
+        }
+    }
+
+    fn fake_kubectl(dir: &std::path::Path, body: &str) -> String {
+        use std::os::unix::fs::PermissionsExt;
+        let p = dir.join("kubectl");
+        std::fs::write(&p, format!("#!/bin/sh\n{body}\n")).unwrap();
+        std::fs::set_permissions(&p, std::fs::Permissions::from_mode(0o755)).unwrap();
+        p.to_string_lossy().into_owned()
+    }
+
+    fn free_port() -> u16 {
+        std::net::TcpListener::bind(("127.0.0.1", 0)).unwrap().local_addr().unwrap().port()
+    }
+
+    #[test]
+    fn tunnel_save_edit_port_persist_and_validate() {
+        let f = fx(KUBE);
+        f.c.refresh_all();
+        let p = free_port();
+        f.c.save_tunnel(tspec("db", p)).unwrap();
+        let s = f.c.snapshot();
+        assert_eq!(s.tunnels.len(), 1);
+        let id = s.tunnels[0].0.id.clone();
+        assert!(!id.is_empty());
+        // trùng tên / cổng bị từ chối, danh sách không đổi
+        assert!(f.c.save_tunnel(tspec("db", free_port())).is_err());
+        assert!(f.c.save_tunnel(tspec("cache", p)).is_err());
+        assert_eq!(f.c.snapshot().tunnels.len(), 1);
+        // sửa cổng của chính nó (cùng id) được phép
+        let mut edit = f.c.snapshot().tunnels[0].0.clone();
+        edit.local_port = free_port();
+        let new_port = edit.local_port;
+        f.c.save_tunnel(edit).unwrap();
+        assert_eq!(f.c.snapshot().tunnels[0].0.local_port, new_port);
+        // lưu xuống đĩa và nạp lại
+        let on_disk = ops_tunnel::load_specs(&f.paths.tunnels_file).unwrap();
+        assert_eq!(on_disk.len(), 1);
+        assert_eq!(on_disk[0].id, id);
+        f.c.refresh_all();
+        assert_eq!(f.c.snapshot().tunnels[0].0.local_port, new_port);
+        f.c.delete_tunnel(&id);
+        assert!(f.c.snapshot().tunnels.is_empty());
+        assert!(ops_tunnel::load_specs(&f.paths.tunnels_file).unwrap().is_empty());
+    }
+
+    #[test]
+    fn tunnel_start_stop_and_failure_surface_in_state() {
+        let d = tempfile::tempdir().unwrap();
+        let f = fx(KUBE);
+        let ok = fake_kubectl(d.path(), "echo 'Forwarding from 127.0.0.1:1 -> 2'\nsleep 30");
+        let c = f.c.clone().with_kubectl(&ok);
+        c.refresh_all();
+        c.save_tunnel(tspec("db", free_port())).unwrap();
+        let id = c.snapshot().tunnels[0].0.id.clone();
+        c.start_tunnel(&id);
+        let t = std::time::Instant::now();
+        while c.snapshot().tunnels[0].1 != TunnelStatus::Running && t.elapsed() < std::time::Duration::from_secs(5) {
+            std::thread::sleep(std::time::Duration::from_millis(20));
+        }
+        assert_eq!(c.snapshot().tunnels[0].1, TunnelStatus::Running);
+        c.stop_tunnel(&id);
+        assert_eq!(c.snapshot().tunnels[0].1, TunnelStatus::Stopped);
+
+        // cổng bận -> lỗi hiện ở state.error, không chạy
+        let l = std::net::TcpListener::bind(("127.0.0.1", 0)).unwrap();
+        let busy = l.local_addr().unwrap().port();
+        let mut s2 = c.snapshot().tunnels[0].0.clone();
+        s2.local_port = busy;
+        c.save_tunnel(s2).unwrap();
+        c.start_tunnel(&id);
+        assert!(c.snapshot().error.unwrap().contains("đang bận"));
+        assert_eq!(c.snapshot().tunnels[0].1, TunnelStatus::Stopped);
+    }
+
+    #[test]
+    fn editing_running_tunnel_stops_it() {
+        let d = tempfile::tempdir().unwrap();
+        let f = fx(KUBE);
+        let ok = fake_kubectl(d.path(), "echo 'Forwarding from x'\nsleep 30");
+        let c = f.c.clone().with_kubectl(&ok);
+        c.refresh_all();
+        c.save_tunnel(tspec("db", free_port())).unwrap();
+        let id = c.snapshot().tunnels[0].0.id.clone();
+        c.start_tunnel(&id);
+        let mut e = c.snapshot().tunnels[0].0.clone();
+        e.local_port = free_port();
+        c.save_tunnel(e).unwrap();
+        assert_eq!(c.snapshot().tunnels[0].1, TunnelStatus::Stopped);
     }
 }

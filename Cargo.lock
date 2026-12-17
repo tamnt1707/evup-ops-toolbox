@@ -3092,6 +3092,7 @@ dependencies = [
  "ops-aws",
  "ops-core",
  "ops-k8s",
+ "ops-tunnel",
  "tempfile",
 ]
 
@@ -3117,6 +3118,7 @@ version = "0.1.0"
 dependencies = [
  "ops-app",
  "ops-aws",
+ "ops-tunnel",
  "slint",
  "slint-build",
 ]
@@ -3128,6 +3130,17 @@ dependencies = [
  "ops-core",
  "serde",
  "serde_yaml_ng",
+ "tempfile",
+]
+
+[[package]]
+name = "ops-tunnel"
+version = "0.1.0"
+dependencies = [
+ "ops-aws",
+ "ops-core",
+ "serde",
+ "serde_json",
  "tempfile",
 ]
 

@@ -59,6 +59,8 @@ Cửa sổ nhỏ, sidebar trái chọn màn hình (AWS, Kubernetes), sau này th
 
 - **Nút Xoá profile (thêm 2026-12-17)**: xoá cả section trong `~/.aws/config` lẫn `~/.aws/credentials` (kể cả access key), có hộp xác nhận cảnh báo profile phụ thuộc/kube context/profile đang chọn, sao lưu cả hai file sang `*.ops-bak` trước khi sửa. Đây là ngoại lệ duy nhất của quy tắc "không sửa `~/.aws/config`".
 
+- **Tunnel (thêm 2026-12-17)**: màn "Tunnel" quản lý `kubectl port-forward` tới service/pod. Người dùng nhập tên, context (mặc định = context hiện tại), namespace, loại, tên tài nguyên, cổng local/đích và sửa lại được; cấu hình lưu ở `~/.config/ops-toolbox/tunnels.json`. Chỉ nghe trên `127.0.0.1`, cổng local từ 1024, kiểm tra trùng tên/cổng và cổng đang bận trước khi chạy. Tunnel chạy trong tiến trình của app và bị dừng khi thoát (nếu app bị kill đột ngột, `kubectl` con có thể còn sót).
+
 ## Các quyết định của mình (người dùng có thể sửa)
 - **Nhận diện EKS**: context có exec gọi `aws eks get-token` hoặc cluster ARN dạng `arn:aws:eks:`. **Nhận diện PROD**: tên chứa `prod`/`production`, không phân biệt hoa thường. Đặt context PROD làm mặc định phải qua hộp xác nhận. Danh sách PROD tự cấu hình để sau.
 - **Quan hệ profile ↔ context**: màn Kubernetes hiển thị profile mà context dùng (đọc `AWS_PROFILE` trong exec) kèm trạng thái đăng nhập của profile đó, và cảnh báo nếu hết hạn. `k8s` và `aws` độc lập; `app` ghép hai bên.
