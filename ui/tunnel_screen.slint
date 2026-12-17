@@ -124,7 +124,7 @@ export component TunnelScreen inherits Rectangle {
                         label: "Tên service / pod";
                         HorizontalLayout {
                             spacing: 6px;
-                            LineEdit { text <=> TunnelForm.resource; placeholder-text: "vd: postgres"; }
+                            LineEdit { text <=> TunnelForm.resource; changed has-focus => { if self.has-focus && self.text == "" && !TunnelForm.picker-open { TunnelForm.scan("res"); } } placeholder-text: "bấm vào để quét, hoặc gõ tên"; }
                             Btn { text: "Quét"; clicked => { TunnelForm.scan("res"); } }
                         }
                     }
@@ -147,13 +147,13 @@ export component TunnelScreen inherits Rectangle {
                     }
                     Field {
                         label: TunnelForm.instance-name == "" ? "Instance ID" : "Instance ID · " + TunnelForm.instance-name;
-                        LineEdit { text <=> TunnelForm.instance; placeholder-text: "vd: i-0abc123"; }
+                        LineEdit { text <=> TunnelForm.instance; changed has-focus => { if self.has-focus && self.text == "" && !TunnelForm.picker-open { TunnelForm.scan("inst"); } } placeholder-text: "bấm vào để quét EC2, hoặc gõ i-0abc123"; }
                     }
                     Field {
                         label: "Host đích (nhìn từ bastion)";
                         HorizontalLayout {
                             spacing: 6px;
-                            LineEdit { text <=> TunnelForm.host; placeholder-text: "vd: mydb.xxx.rds.amazonaws.com"; }
+                            LineEdit { text <=> TunnelForm.host; changed has-focus => { if self.has-focus && self.text == "" && !TunnelForm.picker-open { TunnelForm.scan("rds"); } } placeholder-text: "bấm vào để quét RDS, hoặc gõ host"; }
                             Btn { text: "Quét RDS"; clicked => { TunnelForm.scan("rds"); } }
                         }
                     }
