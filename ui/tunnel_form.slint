@@ -1,10 +1,5 @@
 import { TunnelRow } from "theme.slint";
 
-export struct PickerItem {
-    label: string,
-    detail: string,
-}
-
 // Trạng thái và hành động của màn Tunnel; Rust đọc/ghi trực tiếp qua global này.
 export global TunnelForm {
     in-out property <[TunnelRow]> tunnels;
@@ -23,7 +18,6 @@ export global TunnelForm {
     in-out property <string> region;
     in-out property <string> instance;
     in-out property <string> instance-name;
-    in-out property <string> filter;
     in-out property <string> host;
     in-out property <string> local;
     in-out property <string> remote;
@@ -32,11 +26,19 @@ export global TunnelForm {
     in-out property <string> delete-id;
     in-out property <string> delete-name;
 
-    in-out property <bool> picker-open;
-    in-out property <bool> picker-busy;
-    in-out property <string> picker-title;
-    in-out property <string> picker-error;
-    in-out property <[PickerItem]> picker-items;
+    // Danh sách tự quét, hiển thị dạng select. Chỉ số: ns, res, inst, db.
+    in-out property <[string]> ns-options;
+    in-out property <int> ns-index;
+    in-out property <string> ns-note;
+    in-out property <[string]> res-options;
+    in-out property <int> res-index;
+    in-out property <string> res-note;
+    in-out property <[string]> inst-options;
+    in-out property <int> inst-index;
+    in-out property <string> inst-note;
+    in-out property <[string]> db-options;
+    in-out property <int> db-index;
+    in-out property <string> db-note;
 
     callback new-tunnel();
     callback edit-tunnel(string);
@@ -44,6 +46,11 @@ export global TunnelForm {
     callback start(string);
     callback stop(string);
     callback remove(string);
-    callback scan(string);
-    callback pick(int);
+    callback choose(string, int);
+    callback rescan(string);
+    callback type-changed();
+    callback context-changed();
+    callback kind-changed();
+    callback profile-changed();
+    callback region-changed();
 }

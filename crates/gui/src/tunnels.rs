@@ -1,9 +1,8 @@
 //! Màn Tunnel: nối `TunnelForm` (Slint global) với Controller và các hàm quét.
-use crate::{short_name, AppWindow, PickerItem, TunnelForm, TunnelRow};
+use crate::{short_name, AppWindow, TunnelForm, TunnelRow};
 use ops_app::{discover, AppState, Controller};
 use ops_tunnel::{Kind, Target, TunnelSpec, TunnelStatus};
 use slint::{ComponentHandle, ModelRc, SharedString, VecModel};
-use std::sync::{Arc, Mutex};
 
 /// Một lựa chọn trong hộp chọn kết quả quét.
 #[derive(Clone)]
@@ -29,7 +28,6 @@ fn autofill_name(g: &TunnelForm<'_>, name: &str) {
     });
 }
 
-type Pending = Arc<Mutex<(String, Vec<Choice>)>>;
 
 fn summary(t: &TunnelSpec) -> String {
     match &t.target {
@@ -82,16 +80,6 @@ fn profile_region(s: &AppState, name: &str) -> String {
     s.profiles.iter().find(|(p, _)| p.name == name).and_then(|(p, _)| p.region.clone()).unwrap_or_default()
 }
 
-fn set_picker(ui: &AppWindow, title: &str, busy: bool, error: &str, items: Vec<(String, String)>) {
-    let g = ui.global::<TunnelForm>();
-    g.set_picker_title(title.into());
-    g.set_picker_busy(busy);
-    g.set_picker_error(error.into());
-    let rows: Vec<PickerItem> = items.into_iter().map(|(l, d)| PickerItem { label: l.into(), detail: d.into() }).collect();
-    g.set_picker_items(ModelRc::new(VecModel::from(rows)));
-    g.set_picker_open(true);
-}
-
 /// Tên profile và region đang chọn trong form (region rỗng thì lấy của profile).
 fn form_profile_region(ui: &AppWindow, ctl: &Controller) -> Result<(String, String), String> {
     let g = ui.global::<TunnelForm>();
@@ -119,7 +107,23 @@ fn form_context(ui: &AppWindow, ctl: &Controller) -> Option<String> {
     ctl.snapshot().contexts.get(idx as usize - 1).map(|c| c.name.clone())
 }
 
-type ScanOut = Result<(String, Vec<Choice>, Vec<(String, String)>), String>;
+const NS: usize = 0;
+const RES: usize = 1;
+const INST: usize = 2;
+const DB: usize = 3;
+const PLACEHOLDER: [&str; 4] = ["— Chọn namespace —", "— Chọn service / pod —", "— Chọn bastion —", "— Chọn database —"];
+
+#[derive(Default)]
+struct Lists {
+    items: [Vec<Choice>; 4],
+    gen: [u64; 4],
+}
+
+thread_local! {
+    /// "profile/region" của lần quét EC2 gần nhất, để bỏ qua sự kiện rời ô region khi không đổi gì.
+    static LAST_SCOPE: std::cell::RefCell<String> = const { std::cell::RefCell::new(String::new()) };
+    static LISTS: std::cell::RefCell<Lists> = std::cell::RefCell::new(Lists::default());
+}
 
 fn ports_text(ports: &[u16]) -> String {
     if ports.is_empty() {
@@ -129,140 +133,242 @@ fn ports_text(ports: &[u16]) -> String {
     }
 }
 
-fn scan(ui: &AppWindow, ctl: &Controller, pending: &Pending, what: &str) {
+fn kind_of(g: &TunnelForm<'_>) -> Kind {
+    if g.get_kind_index() == 1 { Kind::Pod } else { Kind::Svc }
+}
+
+/// Giá trị đang chọn của một danh sách trong form ("" = chưa chọn).
+fn current(g: &TunnelForm<'_>, k: usize) -> String {
+    match k {
+        NS => g.get_ns(),
+        RES => g.get_resource(),
+        INST => g.get_instance(),
+        _ => g.get_host(),
+    }
+    .to_string()
+}
+
+fn set_current(g: &TunnelForm<'_>, k: usize, v: &str) {
+    match k {
+        NS => g.set_ns(v.into()),
+        RES => g.set_resource(v.into()),
+        INST => g.set_instance(v.into()),
+        _ => g.set_host(v.into()),
+    }
+}
+
+/// Đặt model, chỉ số chọn và dòng ghi chú cho danh sách k. Mục 0 luôn là "— Chọn … —".
+fn show(g: &TunnelForm<'_>, k: usize, labels: &[String], index: i32, note: &str) {
+    let mut v: Vec<SharedString> = vec![PLACEHOLDER[k].into()];
+    v.extend(labels.iter().map(|l| SharedString::from(l.as_str())));
+    let model = ModelRc::new(VecModel::from(v));
+    let note = SharedString::from(note);
+    match k {
+        NS => { g.set_ns_options(model); g.set_ns_index(index); g.set_ns_note(note); }
+        RES => { g.set_res_options(model); g.set_res_index(index); g.set_res_note(note); }
+        INST => { g.set_inst_options(model); g.set_inst_index(index); g.set_inst_note(note); }
+        _ => { g.set_db_options(model); g.set_db_index(index); g.set_db_note(note); }
+    }
+}
+
+fn clear_list(ui: &AppWindow, k: usize, note: &str) {
+    LISTS.with(|l| {
+        let mut l = l.borrow_mut();
+        l.gen[k] += 1;
+        l.items[k].clear();
+    });
+    show(&ui.global::<TunnelForm>(), k, &[], 0, note);
+}
+
+type ScanOut = Result<Vec<(Choice, String)>, String>;
+
+/// Quét (chỉ đọc) trên thread nền rồi đổ kết quả vào select. Kết quả cũ hơn lần quét mới nhất bị bỏ.
+fn load(ui: &AppWindow, ctl: &Controller, k: usize) {
     let g = ui.global::<TunnelForm>();
-    let (title, job): (&str, Box<dyn FnOnce() -> ScanOut + Send>) = match what {
-        "ns" => {
+    let job: Box<dyn FnOnce() -> ScanOut + Send> = match k {
+        NS => {
             let ctx = form_context(ui, ctl);
-            (
-                "Chọn namespace",
-                Box::new(move || {
-                    let v = discover::namespaces(ctx.as_deref())?;
-                    let choices = v.iter().map(|n| Choice { value: n.clone(), name: n.clone(), port: None }).collect();
-                    let items = v.into_iter().map(|n| (n, String::new())).collect();
-                    Ok(("ns".into(), choices, items))
-                }),
-            )
+            Box::new(move || {
+                Ok(discover::namespaces(ctx.as_deref())?
+                    .into_iter()
+                    .map(|n| (Choice { value: n.clone(), name: n.clone(), port: None }, n))
+                    .collect())
+            })
         }
-        "res" => {
-            let ctx = form_context(ui, ctl);
-            let ns = g.get_ns().trim().to_string();
-            let kind = if g.get_kind_index() == 1 { Kind::Pod } else { Kind::Svc };
+        RES => {
+            let ns = current(&g, NS);
             if ns.is_empty() {
-                set_picker(ui, "Chọn service / pod", false, "Hãy nhập hoặc quét namespace trước.", vec![]);
+                clear_list(ui, RES, "Hãy chọn namespace trước");
                 return;
             }
-            (
-                if kind == Kind::Pod { "Chọn pod (đang chạy)" } else { "Chọn service" },
-                Box::new(move || {
-                    let v = discover::resources(ctx.as_deref(), &ns, kind)?;
-                    let choices = v.iter().map(|r| Choice { value: r.name.clone(), name: r.name.clone(), port: r.ports.first().copied() }).collect();
-                    let items = v.iter().map(|r| (r.name.clone(), ports_text(&r.ports))).collect();
-                    Ok(("res".into(), choices, items))
-                }),
-            )
+            let (ctx, kind) = (form_context(ui, ctl), kind_of(&g));
+            Box::new(move || {
+                Ok(discover::resources(ctx.as_deref(), &ns, kind)?
+                    .into_iter()
+                    .map(|r| {
+                        let label = format!("{}  ·  {}", r.name, ports_text(&r.ports));
+                        (Choice { value: r.name.clone(), name: r.name, port: r.ports.first().copied() }, label)
+                    })
+                    .collect())
+            })
         }
-        "inst" | "rds" => {
+        INST | DB => {
             let (profile, region) = match form_profile_region(ui, ctl) {
                 Ok(v) => v,
                 Err(e) => {
-                    set_picker(ui, if what == "inst" { "Chọn bastion" } else { "Chọn database" }, false, &e, vec![]);
+                    clear_list(ui, k, &e);
                     return;
                 }
             };
-            if what == "inst" {
-                let filter = g.get_filter().to_string();
-                (
-                    "Chọn bastion (EC2 đang chạy)",
-                    Box::new(move || {
-                        let v = discover::instances(&profile, &region, &filter)?;
-                        let choices = v.iter().map(|i| Choice { value: i.id.clone(), name: i.name.clone(), port: None }).collect();
-                        let items = v
-                            .iter()
-                            .map(|i| (if i.name.is_empty() { i.id.clone() } else { i.name.clone() }, format!("{}  ·  {}", i.id, i.private_ip)))
-                            .collect();
-                        Ok(("inst".into(), choices, items))
-                    }),
-                )
+            if k == INST {
+                LAST_SCOPE.with(|l| *l.borrow_mut() = format!("{profile}/{region}"));
+                Box::new(move || {
+                    Ok(discover::instances(&profile, &region, "")?
+                        .into_iter()
+                        .map(|i| {
+                            let name = if i.name.is_empty() { i.id.clone() } else { i.name.clone() };
+                            let label = format!("{name}  ·  {}  ·  {}", i.id, i.private_ip);
+                            (Choice { value: i.id, name, port: None }, label)
+                        })
+                        .collect())
+                })
             } else {
-                (
-                    "Chọn database (RDS)",
-                    Box::new(move || {
-                        let v = discover::databases(&profile, &region)?;
-                        let choices = v.iter().map(|d| Choice { value: d.host.clone(), name: d.id.clone(), port: Some(d.port) }).collect();
-                        let items = v.iter().map(|d| (d.id.clone(), format!("{}:{}", d.host, d.port))).collect();
-                        Ok(("rds".into(), choices, items))
-                    }),
-                )
+                Box::new(move || {
+                    Ok(discover::databases(&profile, &region)?
+                        .into_iter()
+                        .map(|d| {
+                            let label = format!("{}  ·  {}:{}", d.id, d.host, d.port);
+                            (Choice { value: d.host, name: d.id, port: Some(d.port) }, label)
+                        })
+                        .collect())
+                })
             }
         }
         _ => return,
     };
-    set_picker(ui, title, true, "", vec![]);
-    let (weak, pending, title) = (ui.as_weak(), pending.clone(), title.to_string());
+    let gen = LISTS.with(|l| {
+        let mut l = l.borrow_mut();
+        l.gen[k] += 1;
+        l.gen[k]
+    });
+    show(&g, k, &[], 0, "Đang quét…");
+    let (weak, ctl) = (ui.as_weak(), ctl.clone());
     std::thread::spawn(move || {
         let out = job();
-        let _ = weak.upgrade_in_event_loop(move |ui| match out {
-            Ok((what, choices, items)) => {
-                *pending.lock().unwrap() = (what, choices);
-                set_picker(&ui, &title, false, "", items);
+        let _ = weak.upgrade_in_event_loop(move |ui| {
+            if LISTS.with(|l| l.borrow().gen[k]) != gen {
+                return;
             }
-            Err(e) => {
-                pending.lock().unwrap().1.clear();
-                set_picker(&ui, &title, false, &e, vec![]);
+            match out {
+                Ok(v) => fill(&ui, &ctl, k, v),
+                Err(e) => {
+                    let g = ui.global::<TunnelForm>();
+                    // Giữ giá trị đã lưu (khi sửa tunnel) để vẫn thấy và vẫn lưu được.
+                    let cur = current(&g, k);
+                    let kept: Vec<(Choice, String)> = if cur.is_empty() {
+                        vec![]
+                    } else {
+                        vec![(Choice { value: cur.clone(), name: cur.clone(), port: None }, cur)]
+                    };
+                    let labels: Vec<String> = kept.iter().map(|(_, l)| l.clone()).collect();
+                    LISTS.with(|l| l.borrow_mut().items[k] = kept.into_iter().map(|(c, _)| c).collect());
+                    show(&g, k, &labels, if labels.is_empty() { 0 } else { 1 }, &e);
+                }
             }
         });
     });
 }
 
-fn pick(ui: &AppWindow, ctl: &Controller, pending: &Pending, i: usize) {
+/// Đổ kết quả quét vào select; giữ lựa chọn cũ nếu còn, namespace thì ưu tiên "default". Còn lại bắt buộc chọn.
+fn fill(ui: &AppWindow, ctl: &Controller, k: usize, found: Vec<(Choice, String)>) {
     let g = ui.global::<TunnelForm>();
-    let (what, choice) = {
-        let p = pending.lock().unwrap();
-        match p.1.get(i) {
-            Some(c) => (p.0.clone(), c.clone()),
-            None => return,
-        }
-    };
-    let fill_ports = |remote_always: bool| {
-        if let Some(port) = choice.port {
-            if remote_always || g.get_remote().trim().is_empty() {
-                g.set_remote(port.to_string().into());
-            }
-            if g.get_local().trim().is_empty() {
-                // Cổng < 1024 cần root: gợi ý cổng cao hơn.
-                g.set_local((if port >= 1024 { port } else { port + 10000 }).to_string().into());
-            }
-        }
-    };
-    match what.as_str() {
-        "ns" => g.set_ns(choice.value.into()),
-        "res" => {
-            autofill_name(&g, &choice.name);
-            g.set_resource(choice.value.into());
-            fill_ports(false);
-        }
-        "inst" => {
-            g.set_instance(choice.value.into());
-            g.set_instance_name(choice.name.into());
-        }
-        "rds" => {
-            autofill_name(&g, &choice.name);
-            g.set_host(choice.value.into());
-            fill_ports(true);
-        }
-        _ => {}
+    let want = current(&g, k);
+    let mut choices: Vec<Choice> = found.iter().map(|(c, _)| c.clone()).collect();
+    let mut labels: Vec<String> = found.into_iter().map(|(_, l)| l).collect();
+    let mut idx = choices.iter().position(|c| !want.is_empty() && c.value == want);
+    if idx.is_none() && !want.is_empty() {
+        // Giá trị đã lưu không còn trong kết quả quét: vẫn hiện để người dùng thấy và đổi.
+        choices.insert(0, Choice { value: want.clone(), name: want.clone(), port: None });
+        labels.insert(0, format!("{want}  (không còn trong kết quả quét)"));
+        idx = Some(0);
     }
-    g.set_picker_open(false);
-    // Chọn xong thì quét luôn bước kế tiếp (chỉ lệnh đọc): namespace → service/pod, bastion → RDS.
-    match what.as_str() {
-        "ns" => scan(ui, ctl, pending, "res"),
-        "inst" => scan(ui, ctl, pending, "rds"),
+    if idx.is_none() && k == NS {
+        idx = choices.iter().position(|c| c.value == "default");
+    }
+    let note = if choices.is_empty() { "Không tìm thấy gì" } else { "" };
+    show(&g, k, &labels, idx.map_or(0, |i| i as i32 + 1), note);
+    LISTS.with(|l| l.borrow_mut().items[k] = choices);
+    match idx {
+        Some(i) => apply(ui, ctl, k, i, false),
+        None => set_current(&g, k, ""),
+    }
+    if k == NS {
+        load(ui, ctl, RES);
+    }
+}
+
+/// Áp lựa chọn thứ `i` (không tính mục "— Chọn —") của danh sách k vào form.
+fn apply(ui: &AppWindow, ctl: &Controller, k: usize, i: usize, user: bool) {
+    let g = ui.global::<TunnelForm>();
+    let Some(c) = LISTS.with(|l| l.borrow().items[k].get(i).cloned()) else { return };
+    let before = current(&g, k);
+    set_current(&g, k, &c.value);
+    match k {
+        NS if user && before != c.value => {
+            set_current(&g, RES, "");
+            load(ui, ctl, RES);
+        }
+        RES => {
+            autofill_name(&g, &c.name);
+            fill_ports(&g, c.port, false);
+        }
+        INST => g.set_instance_name(c.name.into()),
+        DB => {
+            autofill_name(&g, &c.name);
+            fill_ports(&g, c.port, user);
+        }
         _ => {}
     }
 }
 
-fn open_new(ui: &AppWindow, ctl: &Controller) {
+fn fill_ports(g: &TunnelForm<'_>, port: Option<u16>, remote_always: bool) {
+    let Some(port) = port else { return };
+    if remote_always || g.get_remote().trim().is_empty() {
+        g.set_remote(port.to_string().into());
+    }
+    if g.get_local().trim().is_empty() {
+        // Cổng < 1024 cần root: gợi ý cổng cao hơn.
+        g.set_local((if port >= 1024 { port } else { port + 10000 }).to_string().into());
+    }
+}
+
+/// Người dùng chọn mục `index` (0 = "— Chọn —", tức bỏ chọn).
+fn choose(ui: &AppWindow, ctl: &Controller, k: usize, index: i32) {
+    let g = ui.global::<TunnelForm>();
+    if index <= 0 {
+        set_current(&g, k, "");
+        if k == INST {
+            g.set_instance_name("".into());
+        }
+        if k == NS {
+            set_current(&g, RES, "");
+            load(ui, ctl, RES);
+        }
+        return;
+    }
+    apply(ui, ctl, k, index as usize - 1, true);
+}
+
+fn load_for_type(ui: &AppWindow, ctl: &Controller) {
+    if ui.global::<TunnelForm>().get_type_index() == 1 {
+        load(ui, ctl, INST);
+        load(ui, ctl, DB);
+    } else {
+        load(ui, ctl, NS);
+    }
+}
+
+fn reset_form(ui: &AppWindow, ctl: &Controller) {
     let g = ui.global::<TunnelForm>();
     let s = ctl.snapshot();
     let sel = s.selected.as_deref().and_then(|n| s.profiles.iter().position(|(p, _)| p.name == n)).unwrap_or(0);
@@ -278,7 +384,6 @@ fn open_new(ui: &AppWindow, ctl: &Controller) {
     g.set_region(s.profiles.get(sel).map(|(p, _)| p.region.clone().unwrap_or_default()).unwrap_or_default().into());
     g.set_instance("".into());
     g.set_instance_name("".into());
-    g.set_filter("".into());
     g.set_host("".into());
     g.set_local("".into());
     g.set_remote("".into());
@@ -286,11 +391,16 @@ fn open_new(ui: &AppWindow, ctl: &Controller) {
     g.set_open(true);
 }
 
+fn open_new(ui: &AppWindow, ctl: &Controller) {
+    reset_form(ui, ctl);
+    load_for_type(ui, ctl);
+}
+
 fn open_edit(ui: &AppWindow, ctl: &Controller, id: &str) {
     let g = ui.global::<TunnelForm>();
     let s = ctl.snapshot();
     let Some((t, _)) = s.tunnels.iter().find(|(t, _)| t.id == id) else { return };
-    open_new(ui, ctl);
+    reset_form(ui, ctl);
     g.set_id(t.id.clone().into());
     g.set_name(t.name.clone().into());
     g.set_local(t.local_port.to_string().into());
@@ -316,6 +426,7 @@ fn open_edit(ui: &AppWindow, ctl: &Controller, id: &str) {
             g.set_host(host.clone().into());
         }
     }
+    load_for_type(ui, ctl);
 }
 
 fn save(ui: &AppWindow, ctl: &Controller) {
@@ -332,6 +443,12 @@ fn save(ui: &AppWindow, ctl: &Controller) {
         let remote_port = ops_tunnel::parse_port(&remote, "Cổng đích")?;
         let target = if g.get_type_index() == 1 {
             let (profile, region) = form_profile_region(ui, ctl)?;
+            if g.get_instance().trim().is_empty() {
+                return Err("Hãy chọn bastion (EC2)".into());
+            }
+            if g.get_host().trim().is_empty() {
+                return Err("Hãy chọn database đích (RDS)".into());
+            }
             Target::Ssm {
                 profile,
                 region,
@@ -340,6 +457,12 @@ fn save(ui: &AppWindow, ctl: &Controller) {
                 host: g.get_host().trim().to_string(),
             }
         } else {
+            if g.get_ns().trim().is_empty() {
+                return Err("Hãy chọn namespace".into());
+            }
+            if g.get_resource().trim().is_empty() {
+                return Err("Hãy chọn service hoặc pod".into());
+            }
             Target::Kube {
                 context: form_context(ui, ctl),
                 namespace: g.get_ns().trim().to_string(),
@@ -366,7 +489,6 @@ fn save(ui: &AppWindow, ctl: &Controller) {
 
 pub fn wire(ui: &AppWindow, ctl: &Controller) {
     let g = ui.global::<TunnelForm>();
-    let pending: Pending = Arc::new(Mutex::new((String::new(), Vec::new())));
     {
         let (c, w) = (ctl.clone(), ui.as_weak());
         g.on_new_tunnel(move || {
@@ -391,22 +513,56 @@ pub fn wire(ui: &AppWindow, ctl: &Controller) {
             }
         });
     }
-    {
-        let (c, w, p) = (ctl.clone(), ui.as_weak(), pending.clone());
-        g.on_scan(move |what| {
-            if let Some(ui) = w.upgrade() {
-                scan(&ui, &c, &p, &what);
-            }
-        });
+    macro_rules! on {
+        ($setter:ident, |$ui:ident, $c:ident $(, $arg:ident)*| $body:expr) => {{
+            let (c, w) = (ctl.clone(), ui.as_weak());
+            g.$setter(move |$($arg),*| {
+                if let Some($ui) = w.upgrade() {
+                    let $c = &c;
+                    $body;
+                }
+            });
+        }};
     }
-    {
-        let (c, w, p) = (ctl.clone(), ui.as_weak(), pending);
-        g.on_pick(move |i| {
-            if let Some(ui) = w.upgrade() {
-                pick(&ui, &c, &p, i.max(0) as usize);
-            }
-        });
+    fn kind_from(name: &str) -> usize {
+        match name {
+            "ns" => NS,
+            "res" => RES,
+            "inst" => INST,
+            _ => DB,
+        }
     }
+    on!(on_choose, |ui, c, what, i| choose(&ui, c, kind_from(&what), i));
+    on!(on_rescan, |ui, c, what| load(&ui, c, kind_from(&what)));
+    on!(on_type_changed, |ui, c| load_for_type(&ui, c));
+    on!(on_context_changed, |ui, c| load(&ui, c, NS));
+    on!(on_kind_changed, |ui, c| {
+        set_current(&ui.global::<TunnelForm>(), RES, "");
+        load(&ui, c, RES);
+    });
+    on!(on_profile_changed, |ui, c| {
+        let g = ui.global::<TunnelForm>();
+        let s = c.snapshot();
+        let name = s.profiles.get(g.get_profile_index().max(0) as usize).map(|(p, _)| p.name.clone()).unwrap_or_default();
+        g.set_region(profile_region(&s, &name).into());
+        set_current(&g, INST, "");
+        set_current(&g, DB, "");
+        g.set_instance_name("".into());
+        load(&ui, c, INST);
+        load(&ui, c, DB);
+    });
+    on!(on_region_changed, |ui, c| {
+        let g = ui.global::<TunnelForm>();
+        let Ok((profile, region)) = form_profile_region(&ui, c) else { return };
+        if LAST_SCOPE.with(|l| *l.borrow() == format!("{profile}/{region}")) {
+            return;
+        }
+        set_current(&g, INST, "");
+        set_current(&g, DB, "");
+        g.set_instance_name("".into());
+        load(&ui, c, INST);
+        load(&ui, c, DB);
+    });
     let c = ctl.clone();
     g.on_start(move |id| c.start_tunnel(&id));
     let c = ctl.clone();

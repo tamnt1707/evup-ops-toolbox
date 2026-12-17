@@ -3,6 +3,28 @@ import { Theme } from "theme.slint";
 import { TunnelForm } from "tunnel_form.slint";
 import { Btn, Pill, Card, PageHeader, Modal } from "components.slint";
 
+component Picker inherits VerticalLayout {
+    in property <string> label;
+    in property <[string]> options;
+    in-out property <int> index;
+    in property <string> note;
+    callback chosen(int);
+    callback rescan();
+    spacing: 4px;
+    Text { text: root.label; font-size: 11px; color: Theme.muted; }
+    HorizontalLayout {
+        spacing: 6px;
+        ComboBox {
+            horizontal-stretch: 1;
+            model: root.options;
+            current-index <=> root.index;
+            selected => { root.chosen(self.current-index); }
+        }
+        Btn { text: "↻"; clicked => { root.rescan(); } }
+    }
+    if root.note != "": Text { text: root.note; font-size: 11px; color: root.note == "Đang quét…" ? Theme.muted : Theme.bad; wrap: word-wrap; }
+}
+
 component Field inherits VerticalLayout {
     in property <string> label;
     spacing: 4px;
@@ -101,32 +123,25 @@ export component TunnelScreen inherits Rectangle {
                 Text { text: TunnelForm.id == "" ? "Thêm tunnel" : "Sửa tunnel"; font-size: 15px; font-weight: 700; color: Theme.text; }
                 HorizontalLayout {
                     spacing: 10px;
-                    Field { label: "Loại tunnel"; ComboBox { model: ["Kubernetes (kubectl)", "AWS SSM → RDS / host"]; current-index <=> TunnelForm.type-index; } }
+                    Field { label: "Loại tunnel"; ComboBox { model: ["Kubernetes (kubectl)", "AWS SSM → RDS / host"]; current-index <=> TunnelForm.type-index; selected => { TunnelForm.type-changed(); } } }
                     Field { label: "Tên"; LineEdit { text <=> TunnelForm.name; placeholder-text: "vd: postgres dev"; } }
                 }
 
                 if TunnelForm.type-index == 0: VerticalLayout {
                     spacing: 10px;
-                    Field { label: "Context"; ComboBox { model: TunnelForm.context-options; current-index <=> TunnelForm.ctx-index; } }
-                    HorizontalLayout {
-                        spacing: 10px;
-                        Field {
-                            label: "Namespace";
-                            HorizontalLayout {
-                                spacing: 6px;
-                                LineEdit { text <=> TunnelForm.ns; placeholder-text: "default"; }
-                                Btn { text: "Quét"; clicked => { TunnelForm.scan("ns"); } }
-                            }
-                        }
-                        Field { label: "Loại"; ComboBox { model: ["Service (svc)", "Pod"]; current-index <=> TunnelForm.kind-index; } }
+                    Field { label: "Context"; ComboBox { model: TunnelForm.context-options; current-index <=> TunnelForm.ctx-index; selected => { TunnelForm.context-changed(); } } }
+                    Picker {
+                        label: "Namespace";
+                        options: TunnelForm.ns-options; index <=> TunnelForm.ns-index; note: TunnelForm.ns-note;
+                        chosen(i) => { TunnelForm.choose("ns", i); }
+                        rescan => { TunnelForm.rescan("ns"); }
                     }
-                    Field {
-                        label: "Tên service / pod";
-                        HorizontalLayout {
-                            spacing: 6px;
-                            LineEdit { text <=> TunnelForm.resource; changed has-focus => { if self.has-focus && self.text == "" && !TunnelForm.picker-open { TunnelForm.scan("res"); } } placeholder-text: "bấm vào để quét, hoặc gõ tên"; }
-                            Btn { text: "Quét"; clicked => { TunnelForm.scan("res"); } }
-                        }
+                    Field { label: "Loại"; ComboBox { model: ["Service (svc)", "Pod"]; current-index <=> TunnelForm.kind-index; selected => { TunnelForm.kind-changed(); } } }
+                    Picker {
+                        label: TunnelForm.kind-index == 1 ? "Pod (đang chạy)" : "Service";
+                        options: TunnelForm.res-options; index <=> TunnelForm.res-index; note: TunnelForm.res-note;
+                        chosen(i) => { TunnelForm.choose("res", i); }
+                        rescan => { TunnelForm.rescan("res"); }
                     }
                 }
 
@@ -134,28 +149,28 @@ export component TunnelScreen inherits Rectangle {
                     spacing: 10px;
                     HorizontalLayout {
                         spacing: 10px;
-                        Field { label: "AWS profile"; ComboBox { model: TunnelForm.profile-options; current-index <=> TunnelForm.profile-index; } }
-                        Field { label: "Region"; LineEdit { text <=> TunnelForm.region; placeholder-text: "mặc định của profile"; } }
-                    }
-                    Field {
-                        label: "Bastion (EC2 instance) — lọc khi quét: Environment=dev hoặc một phần tên";
-                        HorizontalLayout {
-                            spacing: 6px;
-                            LineEdit { text <=> TunnelForm.filter; placeholder-text: "lọc (tuỳ chọn)"; horizontal-stretch: 1; }
-                            Btn { text: "Quét EC2"; clicked => { TunnelForm.scan("inst"); } }
+                        Field { label: "AWS profile"; ComboBox { model: TunnelForm.profile-options; current-index <=> TunnelForm.profile-index; selected => { TunnelForm.profile-changed(); } } }
+                        Field {
+                            label: "Region";
+                            LineEdit {
+                                text <=> TunnelForm.region;
+                                placeholder-text: "vd: ap-northeast-1";
+                                accepted => { TunnelForm.region-changed(); }
+                                changed has-focus => { if !self.has-focus { TunnelForm.region-changed(); } }
+                            }
                         }
                     }
-                    Field {
-                        label: TunnelForm.instance-name == "" ? "Instance ID" : "Instance ID · " + TunnelForm.instance-name;
-                        LineEdit { text <=> TunnelForm.instance; changed has-focus => { if self.has-focus && self.text == "" && !TunnelForm.picker-open { TunnelForm.scan("inst"); } } placeholder-text: "bấm vào để quét EC2, hoặc gõ i-0abc123"; }
+                    Picker {
+                        label: "Bastion (EC2 đang chạy)";
+                        options: TunnelForm.inst-options; index <=> TunnelForm.inst-index; note: TunnelForm.inst-note;
+                        chosen(i) => { TunnelForm.choose("inst", i); }
+                        rescan => { TunnelForm.rescan("inst"); }
                     }
-                    Field {
-                        label: "Host đích (nhìn từ bastion)";
-                        HorizontalLayout {
-                            spacing: 6px;
-                            LineEdit { text <=> TunnelForm.host; changed has-focus => { if self.has-focus && self.text == "" && !TunnelForm.picker-open { TunnelForm.scan("rds"); } } placeholder-text: "bấm vào để quét RDS, hoặc gõ host"; }
-                            Btn { text: "Quét RDS"; clicked => { TunnelForm.scan("rds"); } }
-                        }
+                    Picker {
+                        label: "Database đích (RDS)";
+                        options: TunnelForm.db-options; index <=> TunnelForm.db-index; note: TunnelForm.db-note;
+                        chosen(i) => { TunnelForm.choose("db", i); }
+                        rescan => { TunnelForm.rescan("db"); }
                     }
                 }
 
@@ -171,66 +186,6 @@ export component TunnelScreen inherits Rectangle {
                     alignment: end;
                     Btn { text: "Huỷ"; clicked => { TunnelForm.open = false; } }
                     Btn { text: "Lưu"; kind: 1; clicked => { TunnelForm.save(); } }
-                }
-            }
-        }
-    }
-
-    // ---- Hộp chọn kết quả quét ----
-    if TunnelForm.picker-open: Rectangle {
-        background: #000000a6;
-        TouchArea { clicked => { TunnelForm.picker-open = false; } }
-        Rectangle {
-            width: min(460px, root.width - 48px);
-            height: min(420px, root.height - 48px);
-            x: (root.width - self.width) / 2;
-            y: (root.height - self.height) / 2;
-            background: Theme.card;
-            border-radius: 12px;
-            border-width: 1px;
-            border-color: Theme.border;
-            drop-shadow-blur: 28px;
-            drop-shadow-color: #00000080;
-            TouchArea { }
-            VerticalLayout {
-                padding: 16px;
-                spacing: 10px;
-                HorizontalLayout {
-                    Text { text: TunnelForm.picker-title; font-size: 14px; font-weight: 700; color: Theme.text; vertical-alignment: center; }
-                    Rectangle { horizontal-stretch: 1; }
-                    Btn { text: "Đóng"; clicked => { TunnelForm.picker-open = false; } }
-                }
-                if TunnelForm.picker-busy: Rectangle {
-                    vertical-stretch: 1;
-                    Text { text: "Đang quét…"; color: Theme.muted; horizontal-alignment: center; vertical-alignment: center; }
-                }
-                if !TunnelForm.picker-busy && TunnelForm.picker-error != "": Rectangle {
-                    vertical-stretch: 1;
-                    Text { x: 8px; width: parent.width - 16px; height: parent.height; text: TunnelForm.picker-error; color: Theme.bad; font-size: 12px; wrap: word-wrap; horizontal-alignment: center; vertical-alignment: center; }
-                }
-                if !TunnelForm.picker-busy && TunnelForm.picker-error == "" && TunnelForm.picker-items.length == 0: Rectangle {
-                    vertical-stretch: 1;
-                    Text { text: "Không tìm thấy gì."; color: Theme.muted; horizontal-alignment: center; vertical-alignment: center; }
-                }
-                if !TunnelForm.picker-busy && TunnelForm.picker-items.length > 0: ScrollView {
-                    vertical-stretch: 1;
-                    VerticalLayout {
-                        spacing: 4px;
-                        for it[i] in TunnelForm.picker-items: Rectangle {
-                            height: 44px;
-                            border-radius: 8px;
-                            background: ta.has-hover ? Theme.hover : transparent;
-                            VerticalLayout {
-                                padding-left: 10px;
-                                padding-right: 10px;
-                                alignment: center;
-                                spacing: 2px;
-                                Text { text: it.label; font-size: 13px; font-weight: 600; color: Theme.text; overflow: elide; }
-                                Text { text: it.detail; font-size: 11px; color: Theme.muted; overflow: elide; }
-                            }
-                            ta := TouchArea { mouse-cursor: pointer; clicked => { TunnelForm.pick(i); } }
-                        }
-                    }
                 }
             }
         }
