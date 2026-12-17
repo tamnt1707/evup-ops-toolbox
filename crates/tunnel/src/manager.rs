@@ -353,7 +353,7 @@ mod tests {
         let k = script(d.path(), "kubectl", &format!("touch {}", marker.display()));
         let (m, _) = mgr(bins(&k, "aws", "plugin"));
         let port = free_port();
-        let l = crate::spec::bind_local(port).unwrap();
+        let _l = crate::spec::bind_local(port).unwrap();
         let err = m.start(&with_id(kube_spec("t1", "db", port), "t1", port)).unwrap_err();
         assert!(err.contains("đang bận") && err.contains(&port.to_string()));
         std::thread::sleep(Duration::from_millis(200));

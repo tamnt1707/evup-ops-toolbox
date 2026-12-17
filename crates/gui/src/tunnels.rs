@@ -199,7 +199,7 @@ fn scan(ui: &AppWindow, ctl: &Controller, pending: &Pending, what: &str) {
     });
 }
 
-fn pick(ui: &AppWindow, pending: &Pending, i: usize) {
+fn pick(ui: &AppWindow, ctl: &Controller, pending: &Pending, i: usize) {
     let g = ui.global::<TunnelForm>();
     let (what, choice) = {
         let p = pending.lock().unwrap();
@@ -236,6 +236,12 @@ fn pick(ui: &AppWindow, pending: &Pending, i: usize) {
         _ => {}
     }
     g.set_picker_open(false);
+    // Chọn xong thì quét luôn bước kế tiếp (chỉ lệnh đọc): namespace → service/pod, bastion → RDS.
+    match what.as_str() {
+        "ns" => scan(ui, ctl, pending, "res"),
+        "inst" => scan(ui, ctl, pending, "rds"),
+        _ => {}
+    }
 }
 
 fn open_new(ui: &AppWindow, ctl: &Controller) {
@@ -375,10 +381,10 @@ pub fn wire(ui: &AppWindow, ctl: &Controller) {
         });
     }
     {
-        let (w, p) = (ui.as_weak(), pending);
+        let (c, w, p) = (ctl.clone(), ui.as_weak(), pending);
         g.on_pick(move |i| {
             if let Some(ui) = w.upgrade() {
-                pick(&ui, &p, i.max(0) as usize);
+                pick(&ui, &c, &p, i.max(0) as usize);
             }
         });
     }

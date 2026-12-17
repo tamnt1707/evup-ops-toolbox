@@ -206,7 +206,7 @@ export component TunnelScreen inherits Rectangle {
                 }
                 if !TunnelForm.picker-busy && TunnelForm.picker-error != "": Rectangle {
                     vertical-stretch: 1;
-                    Text { text: TunnelForm.picker-error; color: Theme.bad; font-size: 12px; wrap: word-wrap; horizontal-alignment: center; vertical-alignment: center; }
+                    Text { x: 8px; width: parent.width - 16px; height: parent.height; text: TunnelForm.picker-error; color: Theme.bad; font-size: 12px; wrap: word-wrap; horizontal-alignment: center; vertical-alignment: center; }
                 }
                 if !TunnelForm.picker-busy && TunnelForm.picker-error == "" && TunnelForm.picker-items.length == 0: Rectangle {
                     vertical-stretch: 1;

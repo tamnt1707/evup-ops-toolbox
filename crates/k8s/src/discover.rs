@@ -80,8 +80,27 @@ fn run(bin: &str, context: Option<&str>, args: &[&str]) -> Result<String> {
     if o.status_ok {
         Ok(o.stdout)
     } else {
-        Err(Error::Command(o.stderr.lines().find(|l| !l.trim().is_empty()).unwrap_or("kubectl lỗi").trim().to_string()))
+        Err(Error::Command(best_error(&o.stderr)))
     }
+}
+
+/// Chọn dòng lỗi dễ hiểu nhất trong stderr của kubectl: bỏ dòng log klog (E1217 14:52 ...),
+/// ưu tiên dòng "error:", "Unable to connect", "Unauthorized"...
+pub fn best_error(stderr: &str) -> String {
+    let lines: Vec<&str> = stderr.lines().map(str::trim).filter(|l| !l.is_empty()).collect();
+    let is_klog = |l: &str| {
+        let b = l.as_bytes();
+        b.len() > 5 && matches!(b[0], b'E' | b'W' | b'I') && b[1..5].iter().all(u8::is_ascii_digit)
+    };
+    let key = ["error:", "unable to connect", "unauthorized", "you must be logged in", "forbidden", "token", "expired"];
+    let pick = lines
+        .iter()
+        .rev()
+        .find(|l| !is_klog(l) && key.iter().any(|k| l.to_lowercase().contains(k)))
+        .or_else(|| lines.iter().rev().find(|l| !is_klog(l)))
+        .or_else(|| lines.first());
+    let msg = pick.map(|l| l.to_string()).unwrap_or_else(|| "kubectl lỗi".into());
+    msg.chars().take(300).collect()
 }
 
 fn parse_list(json: &str) -> Result<List> {
@@ -179,6 +198,14 @@ esac"#,
         assert_eq!(s, vec![Resource { name: "headless".into(), ports: vec![] }, Resource { name: "postgres".into(), ports: vec![5432] }]);
         let p = list_pods_with(&bin, None, "app").unwrap();
         assert_eq!(p, vec![Resource { name: "api-1".into(), ports: vec![8080] }]);
+    }
+
+    #[test]
+    fn error_skips_klog_noise() {
+        let e = "E1217 14:52:49.554526   17617 memcache.go:381] \"Couldn't get current server API group list\" err=<\n\tgetting credentials: exec: executable aws failed\n>\nUnable to connect to the server: getting credentials: SSO token expired\n";
+        assert_eq!(best_error(e), "Unable to connect to the server: getting credentials: SSO token expired");
+        assert_eq!(best_error("E1217 x\n"), "E1217 x");
+        assert_eq!(best_error(""), "kubectl lỗi");
     }
 
     #[test]
