@@ -54,13 +54,7 @@ impl Bins {
 
 /// PATH cho tiến trình con: kubectl gọi plugin `aws eks get-token` nên cần thấy `aws`.
 fn child_path() -> String {
-    let mut parts: Vec<String> = vec!["/opt/homebrew/bin".into(), "/usr/local/bin".into()];
-    let aws = ops_aws::resolve_aws_bin();
-    if let Some(dir) = std::path::Path::new(&aws).parent().and_then(|d| d.to_str()).filter(|d| !d.is_empty()) {
-        parts.push(dir.to_string());
-    }
-    parts.push(std::env::var("PATH").unwrap_or_else(|_| "/usr/bin:/bin".into()));
-    parts.join(":")
+    ops_core::tool_path()
 }
 
 impl TunnelManager {

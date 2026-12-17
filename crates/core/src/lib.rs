@@ -46,6 +46,13 @@ pub struct CmdOutput {
     pub stderr: String,
 }
 
+/// PATH cho các lệnh con. App mở từ Finder không có /opt/homebrew/bin, trong khi kubectl gọi `aws`
+/// (exec plugin của EKS) và aws gọi session-manager-plugin qua PATH.
+pub fn tool_path() -> String {
+    let rest = std::env::var("PATH").unwrap_or_else(|_| "/usr/bin:/bin".into());
+    format!("/opt/homebrew/bin:/usr/local/bin:/usr/local/aws-cli:/usr/local/sessionmanagerplugin/bin:{rest}")
+}
+
 pub fn run_cmd(program: &str, args: &[&str], timeout: Duration) -> Result<CmdOutput> {
     use std::io::Read;
     use std::process::{Command, Stdio};
@@ -53,6 +60,7 @@ pub fn run_cmd(program: &str, args: &[&str], timeout: Duration) -> Result<CmdOut
 
     let mut child = Command::new(program)
         .args(args)
+        .env("PATH", tool_path())
         .stdin(Stdio::null())
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
@@ -144,6 +152,12 @@ mod tests {
     fn run_cmd_times_out() {
         let r = run_cmd("sleep", &["5"], Duration::from_millis(200));
         assert!(matches!(r, Err(Error::Timeout)));
+    }
+
+    #[test]
+    fn run_cmd_gives_children_a_path_with_homebrew() {
+        let o = run_cmd("sh", &["-c", "echo $PATH"], Duration::from_secs(5)).unwrap();
+        assert!(o.stdout.starts_with("/opt/homebrew/bin:/usr/local/bin"), "{}", o.stdout);
     }
 
     #[test]
