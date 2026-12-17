@@ -1,10 +1,11 @@
 import { Theme, ProfileRow, ContextRow, TunnelRow } from "theme.slint";
+import { TunnelForm, PickerItem } from "tunnel_form.slint";
 import { Sidebar } from "sidebar.slint";
 import { AwsScreen } from "aws_screen.slint";
 import { K8sScreen } from "k8s_screen.slint";
 import { TunnelScreen } from "tunnel_screen.slint";
 
-export { ProfileRow, ContextRow, TunnelRow }
+export { ProfileRow, ContextRow, TunnelRow, TunnelForm, PickerItem }
 
 export component AppWindow inherits Window {
     title: "Ops Toolbox";
@@ -12,32 +13,12 @@ export component AppWindow inherits Window {
     default-font-family: "Helvetica Neue";
     default-font-size: 13px;
     preferred-width: 860px;
-    preferred-height: 600px;
+    preferred-height: 640px;
     min-width: 720px;
-    min-height: 460px;
+    min-height: 560px;
 
     in property <[ProfileRow]> profiles;
     in property <[ContextRow]> contexts;
-    in property <[TunnelRow]> tunnels;
-    in property <[string]> context-options;
-    in-out property <bool> form-open;
-    in-out property <string> form-id;
-    in-out property <string> form-name;
-    in-out property <int> form-ctx-index;
-    in-out property <string> form-ns;
-    in-out property <int> form-kind-index;
-    in-out property <string> form-resource;
-    in-out property <string> form-local;
-    in-out property <string> form-remote;
-    in property <string> form-error;
-    in-out property <string> tunnel-delete-id;
-    in-out property <string> tunnel-delete-name;
-    callback new-tunnel();
-    callback edit-tunnel(string);
-    callback save-tunnel(string, string, int, string, int, string, string, string);
-    callback start-tunnel(string);
-    callback stop-tunnel(string);
-    callback delete-tunnel(string);
     in property <string> hint;
     in property <string> error;
     in-out property <string> delete-name;
@@ -82,29 +63,7 @@ export component AppWindow inherits Window {
                     copy-hint => { root.copy-hint(); }
                     refresh => { root.refresh(); }
                 }
-                if root.page == 2: TunnelScreen {
-                    tunnels: root.tunnels;
-                    context-options: root.context-options;
-                    form-open <=> root.form-open;
-                    form-id <=> root.form-id;
-                    form-name <=> root.form-name;
-                    form-ctx-index <=> root.form-ctx-index;
-                    form-ns <=> root.form-ns;
-                    form-kind-index <=> root.form-kind-index;
-                    form-resource <=> root.form-resource;
-                    form-local <=> root.form-local;
-                    form-remote <=> root.form-remote;
-                    form-error: root.form-error;
-                    delete-id <=> root.tunnel-delete-id;
-                    delete-name <=> root.tunnel-delete-name;
-                    new-tunnel => { root.new-tunnel(); }
-                    edit-tunnel(i) => { root.edit-tunnel(i); }
-                    save-tunnel(a, b, c, d, e, f, g, h) => { root.save-tunnel(a, b, c, d, e, f, g, h); }
-                    start-tunnel(i) => { root.start-tunnel(i); }
-                    stop-tunnel(i) => { root.stop-tunnel(i); }
-                    delete-tunnel(i) => { root.delete-tunnel(i); }
-                    refresh => { root.refresh(); }
-                }
+                if root.page == 2: TunnelScreen { refresh => { root.refresh(); } }
                 if root.page == 1: K8sScreen {
                     contexts: root.contexts;
                     set-default(n) => { root.set-default(n); }

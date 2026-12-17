@@ -28,6 +28,18 @@ impl From<std::io::Error> for Error {
 }
 pub type Result<T> = std::result::Result<T, Error>;
 
+/// Tìm chương trình ở các thư mục cho trước rồi tới PATH; không thấy thì trả lại tên trần.
+pub fn resolve_bin_in(name: &str, dirs: &[&str], path_env: Option<&str>) -> String {
+    let extra = path_env.unwrap_or("").split(':').filter(|d| !d.is_empty());
+    for d in dirs.iter().copied().chain(extra) {
+        let cand = Path::new(d).join(name);
+        if cand.is_file() {
+            return cand.to_string_lossy().into_owned();
+        }
+    }
+    name.to_string()
+}
+
 pub struct CmdOutput {
     pub status_ok: bool,
     pub stdout: String,

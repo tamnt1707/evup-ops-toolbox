@@ -4,8 +4,10 @@ edition.workspace = true
 version.workspace = true
 
 [dependencies]
+libc = "0.2.191"
 ops-aws = { version = "0.1.0", path = "../aws" }
 ops-core = { version = "0.1.0", path = "../core" }
+ops-k8s = { version = "0.1.0", path = "../k8s" }
 serde = { version = "1.0.230", features = ["derive"] }
 serde_json = "1.0.157"
 

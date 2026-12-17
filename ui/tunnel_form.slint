@@ -1,0 +1,49 @@
+import { TunnelRow } from "theme.slint";
+
+export struct PickerItem {
+    label: string,
+    detail: string,
+}
+
+// Trạng thái và hành động của màn Tunnel; Rust đọc/ghi trực tiếp qua global này.
+export global TunnelForm {
+    in-out property <[TunnelRow]> tunnels;
+    in-out property <[string]> context-options;
+    in-out property <[string]> profile-options;
+
+    in-out property <bool> open;
+    in-out property <string> id;
+    in-out property <string> name;
+    in-out property <int> type-index; // 0 kubectl, 1 AWS SSM
+    in-out property <int> ctx-index;
+    in-out property <string> ns;
+    in-out property <int> kind-index; // 0 svc, 1 pod
+    in-out property <string> resource;
+    in-out property <int> profile-index;
+    in-out property <string> region;
+    in-out property <string> instance;
+    in-out property <string> instance-name;
+    in-out property <string> filter;
+    in-out property <string> host;
+    in-out property <string> local;
+    in-out property <string> remote;
+    in-out property <string> error;
+
+    in-out property <string> delete-id;
+    in-out property <string> delete-name;
+
+    in-out property <bool> picker-open;
+    in-out property <bool> picker-busy;
+    in-out property <string> picker-title;
+    in-out property <string> picker-error;
+    in-out property <[PickerItem]> picker-items;
+
+    callback new-tunnel();
+    callback edit-tunnel(string);
+    callback save();
+    callback start(string);
+    callback stop(string);
+    callback remove(string);
+    callback scan(string);
+    callback pick(int);
+}

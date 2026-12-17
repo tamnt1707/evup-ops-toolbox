@@ -1,6 +1,6 @@
 use crate::{envfile, AppState, Paths};
 use ops_aws::{LoginStatus, Profile};
-use ops_tunnel::{TunnelManager, TunnelSpec, TunnelStatus};
+use ops_tunnel::{Bins, TunnelManager, TunnelSpec, TunnelStatus};
 use std::collections::HashMap;
 use std::sync::{Arc, Mutex};
 
@@ -32,10 +32,10 @@ fn mutate_shared(state: &Arc<Mutex<AppState>>, on_change: &OnChange, f: impl FnO
     on_change(snap);
 }
 
-fn make_tunnels(bin: String, state: &Arc<Mutex<AppState>>, on_change: &OnChange) -> Arc<TunnelManager> {
+fn make_tunnels(bins: Bins, state: &Arc<Mutex<AppState>>, on_change: &OnChange) -> Arc<TunnelManager> {
     let (state, on_change) = (state.clone(), on_change.clone());
     Arc::new(TunnelManager::new(
-        bin,
+        bins,
         Arc::new(move |id, st| {
             mutate_shared(&state, &on_change, |s| {
                 if let Some(e) = s.tunnels.iter_mut().find(|(t, _)| t.id == id) {
@@ -61,7 +61,7 @@ impl Controller {
     /// Cho phép tiêm checker/spawner (test chạy đồng bộ, không gọi `aws` thật).
     pub fn with_parts(paths: Paths, checker: Checker, spawner: Spawner, on_change: OnChange) -> Self {
         let state = Arc::new(Mutex::new(AppState::default()));
-        let tunnels = make_tunnels(ops_tunnel::resolve_kubectl(), &state, &on_change);
+        let tunnels = make_tunnels(Bins::detect(), &state, &on_change);
         Controller {
             paths,
             state,
@@ -80,10 +80,15 @@ impl Controller {
         self
     }
 
-    /// Thay đường dẫn kubectl (test dùng kubectl giả). Gọi trước khi có tunnel nào chạy.
-    pub fn with_kubectl(mut self, bin: &str) -> Self {
-        self.tunnels = make_tunnels(bin.to_string(), &self.state, &self.on_change);
+    /// Thay đường dẫn kubectl/aws/plugin (test dùng bản giả). Gọi trước khi có tunnel nào chạy.
+    pub fn with_bins(mut self, bins: Bins) -> Self {
+        self.tunnels = make_tunnels(bins, &self.state, &self.on_change);
         self
+    }
+
+    pub fn with_kubectl(self, bin: &str) -> Self {
+        let b = Bins { kubectl: bin.to_string(), ..Bins::detect() };
+        self.with_bins(b)
     }
 
     pub fn snapshot(&self) -> AppState {
@@ -582,10 +587,12 @@ mod tests {
         TunnelSpec {
             id: String::new(),
             name: name.into(),
-            context: None,
-            namespace: "app".into(),
-            kind: ops_tunnel::Kind::Svc,
-            resource: "postgres".into(),
+            target: ops_tunnel::Target::Kube {
+                context: None,
+                namespace: "app".into(),
+                kind: ops_tunnel::Kind::Svc,
+                resource: "postgres".into(),
+            },
             local_port: local,
             remote_port: 5432,
         }
@@ -600,7 +607,7 @@ mod tests {
     }
 
     fn free_port() -> u16 {
-        std::net::TcpListener::bind(("127.0.0.1", 0)).unwrap().local_addr().unwrap().port()
+        ops_tunnel::bind_local(0).unwrap().local_addr().unwrap().port()
     }
 
     #[test]
@@ -653,7 +660,7 @@ mod tests {
         assert_eq!(c.snapshot().tunnels[0].1, TunnelStatus::Stopped);
 
         // cổng bận -> lỗi hiện ở state.error, không chạy
-        let l = std::net::TcpListener::bind(("127.0.0.1", 0)).unwrap();
+        let l = ops_tunnel::bind_local(0).unwrap();
         let busy = l.local_addr().unwrap().port();
         let mut s2 = c.snapshot().tunnels[0].0.clone();
         s2.local_port = busy;
@@ -677,5 +684,29 @@ mod tests {
         e.local_port = free_port();
         c.save_tunnel(e).unwrap();
         assert_eq!(c.snapshot().tunnels[0].1, TunnelStatus::Stopped);
+    }
+
+    #[test]
+    fn ssm_tunnel_is_validated_saved_and_persisted() {
+        let f = fx(KUBE);
+        f.c.refresh_all();
+        let mut s = tspec("rds", free_port());
+        s.target = ops_tunnel::Target::Ssm {
+            profile: "dev".into(),
+            region: "ap-northeast-1".into(),
+            instance_id: "i-0abc123".into(),
+            instance_name: "bastion".into(),
+            host: "db.x.rds.amazonaws.com".into(),
+        };
+        f.c.save_tunnel(s.clone()).unwrap();
+        assert!(f.c.snapshot().tunnels[0].0.is_ssm());
+        let mut bad = s.clone();
+        bad.name = "rds2".into();
+        bad.local_port = free_port();
+        if let ops_tunnel::Target::Ssm { instance_id, .. } = &mut bad.target {
+            *instance_id = "bastion".into();
+        }
+        assert!(f.c.save_tunnel(bad).unwrap_err().contains("Instance"));
+        assert!(ops_tunnel::load_specs(&f.paths.tunnels_file).unwrap()[0].is_ssm());
     }
 }

@@ -3129,6 +3129,7 @@ version = "0.1.0"
 dependencies = [
  "ops-core",
  "serde",
+ "serde_json",
  "serde_yaml_ng",
  "tempfile",
 ]
@@ -3137,8 +3138,10 @@ dependencies = [
 name = "ops-tunnel"
 version = "0.1.0"
 dependencies = [
+ "libc",
  "ops-aws",
  "ops-core",
+ "ops-k8s",
  "serde",
  "serde_json",
  "tempfile",

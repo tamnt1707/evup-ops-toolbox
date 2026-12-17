@@ -1,6 +1,7 @@
-use crate::spec::{build_args, port_in_use, TunnelSpec};
+use crate::spec::{build_command, port_in_use, Program, TunnelSpec, SPAWN_LOCK};
 use std::collections::HashMap;
 use std::io::{BufRead, BufReader};
+use std::os::unix::process::CommandExt;
 use std::process::{Child, Command, Stdio};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
@@ -25,19 +26,30 @@ struct Entry {
 }
 
 pub struct TunnelManager {
-    bin: String,
+    bins: Bins,
     notify: Notify,
     inner: Arc<Mutex<HashMap<String, Entry>>>,
     gen: Arc<Mutex<u64>>,
 }
 
-/// Tìm `kubectl` ở các chỗ cài phổ biến (app mở từ Finder có PATH tối thiểu).
-pub fn resolve_kubectl() -> String {
-    ops_aws::resolve_bin_in(
-        "kubectl",
-        &["/opt/homebrew/bin", "/usr/local/bin", "/usr/bin"],
-        std::env::var("PATH").ok().as_deref(),
-    )
+/// Các chương trình ngoài cần dùng.
+#[derive(Debug, Clone)]
+pub struct Bins {
+    pub kubectl: String,
+    pub aws: String,
+    /// Plugin mà `aws ssm start-session` cần.
+    pub ssm_plugin: String,
+}
+
+impl Bins {
+    pub fn detect() -> Bins {
+        let dirs = ["/opt/homebrew/bin", "/usr/local/bin", "/usr/local/sessionmanagerplugin/bin", "/usr/bin"];
+        Bins {
+            kubectl: ops_k8s::resolve_kubectl(),
+            aws: ops_aws::resolve_aws_bin(),
+            ssm_plugin: ops_core::resolve_bin_in("session-manager-plugin", &dirs, std::env::var("PATH").ok().as_deref()),
+        }
+    }
 }
 
 /// PATH cho tiến trình con: kubectl gọi plugin `aws eks get-token` nên cần thấy `aws`.
@@ -52,8 +64,8 @@ fn child_path() -> String {
 }
 
 impl TunnelManager {
-    pub fn new(bin: String, notify: Notify) -> Self {
-        TunnelManager { bin, notify, inner: Arc::new(Mutex::new(HashMap::new())), gen: Arc::new(Mutex::new(0)) }
+    pub fn new(bins: Bins, notify: Notify) -> Self {
+        TunnelManager { bins, notify, inner: Arc::new(Mutex::new(HashMap::new())), gen: Arc::new(Mutex::new(0)) }
     }
 
     pub fn status(&self, id: &str) -> TunnelStatus {
@@ -71,14 +83,29 @@ impl TunnelManager {
         if port_in_use(spec.local_port) {
             return Err(format!("Cổng {} đang bận, hãy đổi cổng local", spec.local_port));
         }
-        let mut child = Command::new(&self.bin)
-            .args(build_args(spec))
+        let (program, args) = build_command(spec);
+        let bin = match program {
+            Program::Kubectl => &self.bins.kubectl,
+            Program::Aws => {
+                if !std::path::Path::new(&self.bins.ssm_plugin).is_file() {
+                    return Err("Chưa cài session-manager-plugin. Cài bằng: brew install --cask session-manager-plugin".into());
+                }
+                &self.bins.aws
+            }
+        };
+        let spawn_guard = SPAWN_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+        let child = Command::new(bin)
+            .args(args)
             .env("PATH", child_path())
+            // Nhóm tiến trình riêng: `aws ssm` sinh tiến trình con giữ cổng, phải kill cả nhóm.
+            .process_group(0)
             .stdin(Stdio::null())
             .stdout(Stdio::piped())
             .stderr(Stdio::piped())
             .spawn()
-            .map_err(|e| format!("không chạy được kubectl: {e}"))?;
+            .map_err(|e| format!("không chạy được {bin}: {e}"));
+        drop(spawn_guard);
+        let mut child = child?;
         let stdout = child.stdout.take();
         let stderr = child.stderr.take();
         let child = Arc::new(Mutex::new(child));
@@ -112,7 +139,8 @@ impl TunnelManager {
             let set = set.clone();
             std::thread::spawn(move || {
                 for line in BufReader::new(out).lines().map_while(Result::ok) {
-                    if line.starts_with("Forwarding from") {
+                    // kubectl: "Forwarding from ..."; session-manager-plugin: "Waiting for connections..."
+                    if line.starts_with("Forwarding from") || line.contains("Waiting for connections") {
                         set(&|e| {
                             (e.status == TunnelStatus::Starting).then(|| {
                                 e.status = TunnelStatus::Running;
@@ -175,7 +203,7 @@ impl TunnelManager {
             }
         };
         if let Some(c) = child {
-            let _ = c.lock().unwrap().kill();
+            kill_group(&c);
             (self.notify)(id, &TunnelStatus::Stopped);
         }
     }
@@ -188,6 +216,15 @@ impl TunnelManager {
     }
 }
 
+/// SIGTERM cả nhóm tiến trình, rồi SIGKILL tiến trình chính để chắc chắn nó thoát.
+fn kill_group(child: &Arc<Mutex<Child>>) {
+    let mut c = child.lock().unwrap();
+    unsafe {
+        libc::killpg(c.id() as libc::pid_t, libc::SIGTERM);
+    }
+    let _ = c.kill();
+}
+
 impl Drop for TunnelManager {
     fn drop(&mut self) {
         self.stop_all();
@@ -197,7 +234,7 @@ impl Drop for TunnelManager {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::spec::Kind;
+    use crate::spec::tests::{spec as kube_spec, ssm as ssm_spec, unique_port};
     use std::os::unix::fs::PermissionsExt;
     use std::time::Instant;
 
@@ -209,20 +246,7 @@ mod tests {
     }
 
     fn free_port() -> u16 {
-        std::net::TcpListener::bind(("127.0.0.1", 0)).unwrap().local_addr().unwrap().port()
-    }
-
-    fn spec(port: u16) -> TunnelSpec {
-        TunnelSpec {
-            id: "t1".into(),
-            name: "db".into(),
-            context: None,
-            namespace: "app".into(),
-            kind: Kind::Svc,
-            resource: "postgres".into(),
-            local_port: port,
-            remote_port: 5432,
-        }
+        unique_port()
     }
 
     fn wait_for(m: &TunnelManager, want: impl Fn(&TunnelStatus) -> bool) -> TunnelStatus {
@@ -236,20 +260,30 @@ mod tests {
         }
     }
 
-    fn mgr(bin: String) -> (TunnelManager, Arc<Mutex<Vec<TunnelStatus>>>) {
+    fn bins(kubectl: &str, aws: &str, plugin: &str) -> Bins {
+        Bins { kubectl: kubectl.into(), aws: aws.into(), ssm_plugin: plugin.into() }
+    }
+
+    fn mgr(b: Bins) -> (TunnelManager, Arc<Mutex<Vec<TunnelStatus>>>) {
         let events = Arc::new(Mutex::new(Vec::new()));
         let e2 = events.clone();
-        (TunnelManager::new(bin, Arc::new(move |_, s| e2.lock().unwrap().push(s.clone()))), events)
+        (TunnelManager::new(b, Arc::new(move |_, s| e2.lock().unwrap().push(s.clone()))), events)
+    }
+
+    fn with_id(mut s: TunnelSpec, id: &str, port: u16) -> TunnelSpec {
+        s.id = id.into();
+        s.local_port = port;
+        s
     }
 
     #[test]
-    fn starts_becomes_running_then_stop_kills_it() {
+    fn kube_starts_becomes_running_then_stop_kills_it() {
         let d = tempfile::tempdir().unwrap();
         let args_file = d.path().join("args");
-        let bin = script(d.path(), "kubectl", &format!("echo \"$@\" > {}\necho 'Forwarding from 127.0.0.1:1 -> 2'\nsleep 30", args_file.display()));
-        let (m, events) = mgr(bin);
+        let k = script(d.path(), "kubectl", &format!("echo \"$@\" > {}\necho 'Forwarding from 127.0.0.1:1 -> 2'\nsleep 30", args_file.display()));
+        let (m, events) = mgr(bins(&k, "aws", "plugin"));
         let port = free_port();
-        m.start(&spec(port)).unwrap();
+        m.start(&with_id(kube_spec("t1", "db", port), "t1", port)).unwrap();
         assert_eq!(wait_for(&m, |s| *s == TunnelStatus::Running), TunnelStatus::Running);
         assert_eq!(
             std::fs::read_to_string(&args_file).unwrap().trim(),
@@ -265,14 +299,50 @@ mod tests {
     }
 
     #[test]
+    fn ssm_needs_plugin_then_runs_aws_with_expected_args_and_kills_grandchildren() {
+        let d = tempfile::tempdir().unwrap();
+        let port = free_port();
+        let args_file = d.path().join("args");
+        let pid_file = d.path().join("childpid");
+        // `aws` giả: sinh một tiến trình con (như session-manager-plugin) rồi in dòng sẵn sàng.
+        let aws = script(
+            d.path(),
+            "aws",
+            &format!(
+                "echo \"$@\" > {}\n(sleep 60 & echo $! > {}; wait) &\nsleep 0.2\necho 'Port {port} opened for sessionId abc.'\necho 'Waiting for connections...'\nwait",
+                args_file.display(), pid_file.display()
+            ),
+        );
+        let missing = d.path().join("no-plugin").to_string_lossy().into_owned();
+        let (m, _) = mgr(bins("kubectl", &aws, &missing));
+        let spec = with_id(ssm_spec("t1", "rds", port), "t1", port);
+        assert!(m.start(&spec).unwrap_err().contains("session-manager-plugin"));
+        assert_eq!(m.status("t1"), TunnelStatus::Stopped);
+
+        let plugin = script(d.path(), "session-manager-plugin", "exit 0");
+        let (m, _) = mgr(bins("kubectl", &aws, &plugin));
+        m.start(&spec).unwrap();
+        assert_eq!(wait_for(&m, |s| *s == TunnelStatus::Running), TunnelStatus::Running);
+        let args = std::fs::read_to_string(&args_file).unwrap();
+        assert!(args.contains("ssm start-session --profile stock-dev-oauth --region ap-northeast-1 --target i-0abc123"), "{args}");
+        assert!(args.contains(&format!("portNumber=5432,localPortNumber={port}")), "{args}");
+
+        let child: i32 = std::fs::read_to_string(&pid_file).unwrap().trim().parse().unwrap();
+        assert_eq!(unsafe { libc::kill(child, 0) }, 0, "tiến trình con phải đang chạy");
+        m.stop("t1");
+        std::thread::sleep(Duration::from_millis(500));
+        assert_ne!(unsafe { libc::kill(child, 0) }, 0, "dừng tunnel phải kill cả tiến trình con");
+    }
+
+    #[test]
     fn process_that_exits_with_error_is_failed_with_last_stderr_line() {
         let d = tempfile::tempdir().unwrap();
-        let bin = script(d.path(), "kubectl", "echo 'error: services \"postgres\" not found' >&2\nexit 1");
-        let (m, _) = mgr(bin);
-        m.start(&spec(free_port())).unwrap();
+        let k = script(d.path(), "kubectl", "echo 'error: services \"postgres\" not found' >&2\nexit 1");
+        let (m, _) = mgr(bins(&k, "aws", "plugin"));
+        let port = free_port();
+        m.start(&with_id(kube_spec("t1", "db", port), "t1", port)).unwrap();
         let s = wait_for(&m, |s| matches!(s, TunnelStatus::Failed(_)));
         assert!(matches!(&s, TunnelStatus::Failed(m) if m.contains("not found")), "{s:?}");
-        // Sau lỗi có thể start lại.
         assert!(!m.is_active("t1"));
     }
 
@@ -280,26 +350,28 @@ mod tests {
     fn busy_port_is_rejected_without_spawning() {
         let d = tempfile::tempdir().unwrap();
         let marker = d.path().join("ran");
-        let bin = script(d.path(), "kubectl", &format!("touch {}", marker.display()));
-        let (m, _) = mgr(bin);
-        let l = std::net::TcpListener::bind(("127.0.0.1", 0)).unwrap();
-        let port = l.local_addr().unwrap().port();
-        let err = m.start(&spec(port)).unwrap_err();
+        let k = script(d.path(), "kubectl", &format!("touch {}", marker.display()));
+        let (m, _) = mgr(bins(&k, "aws", "plugin"));
+        let port = free_port();
+        let l = crate::spec::bind_local(port).unwrap();
+        let err = m.start(&with_id(kube_spec("t1", "db", port), "t1", port)).unwrap_err();
         assert!(err.contains("đang bận") && err.contains(&port.to_string()));
         std::thread::sleep(Duration::from_millis(200));
         assert!(!marker.exists());
     }
 
     #[test]
-    fn missing_kubectl_is_error_and_start_is_idempotent() {
-        let (m, _) = mgr("/nonexistent/kubectl".into());
-        assert!(m.start(&spec(free_port())).unwrap_err().contains("kubectl"));
-        let d = tempfile::tempdir().unwrap();
-        let bin = script(d.path(), "kubectl", "echo 'Forwarding from x'\nsleep 30");
-        let (m, events) = mgr(bin);
+    fn missing_binary_is_error_and_start_is_idempotent() {
+        let (m, _) = mgr(bins("/nonexistent/kubectl", "aws", "plugin"));
         let p = free_port();
-        m.start(&spec(p)).unwrap();
-        m.start(&spec(p)).unwrap(); // lần hai không sinh thêm tiến trình
+        assert!(m.start(&with_id(kube_spec("t1", "db", p), "t1", p)).unwrap_err().contains("kubectl"));
+        let d = tempfile::tempdir().unwrap();
+        let k = script(d.path(), "kubectl", "echo 'Forwarding from x'\nsleep 30");
+        let (m, events) = mgr(bins(&k, "aws", "plugin"));
+        let p = free_port();
+        let s = with_id(kube_spec("t1", "db", p), "t1", p);
+        m.start(&s).unwrap();
+        m.start(&s).unwrap();
         wait_for(&m, |s| *s == TunnelStatus::Running);
         assert_eq!(events.lock().unwrap().iter().filter(|s| **s == TunnelStatus::Starting).count(), 1);
         m.stop_all();

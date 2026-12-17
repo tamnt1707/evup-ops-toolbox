@@ -1,4 +1,7 @@
 //! Kubernetes: đọc kubeconfig, đặt current-context mà không đụng phần còn lại của file.
+mod discover;
+pub use discover::*;
+
 use ops_core::{atomic_write, Error, Result};
 use serde::Deserialize;
 use std::path::Path;

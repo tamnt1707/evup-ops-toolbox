@@ -56,16 +56,7 @@ pub fn resolve_aws_bin() -> String {
     )
 }
 
-pub fn resolve_bin_in(name: &str, dirs: &[&str], path_env: Option<&str>) -> String {
-    let extra = path_env.unwrap_or("").split(':').filter(|d| !d.is_empty());
-    for d in dirs.iter().copied().chain(extra) {
-        let cand = std::path::Path::new(d).join(name);
-        if cand.is_file() {
-            return cand.to_string_lossy().into_owned();
-        }
-    }
-    name.to_string()
-}
+pub use ops_core::resolve_bin_in;
 
 pub fn check_login(profile: &Profile) -> LoginStatus {
     check_login_with(&resolve_aws_bin(), profile)

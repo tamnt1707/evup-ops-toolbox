@@ -17,17 +17,42 @@ impl Kind {
     }
 }
 
+/// Đích của tunnel: kubectl port-forward hoặc AWS SSM tới một host qua bastion.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub enum Target {
+    Kube {
+        /// None = context mặc định hiện tại của kubectl.
+        context: Option<String>,
+        namespace: String,
+        kind: Kind,
+        resource: String,
+    },
+    Ssm {
+        profile: String,
+        region: String,
+        /// EC2 instance làm bastion (vd i-0abc...).
+        instance_id: String,
+        /// Tên hiển thị của instance (chỉ để nhìn).
+        #[serde(default)]
+        instance_name: String,
+        /// Host đích nhìn từ bastion (vd endpoint RDS).
+        host: String,
+    },
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct TunnelSpec {
     pub id: String,
     pub name: String,
-    /// None = context mặc định hiện tại của kubectl.
-    pub context: Option<String>,
-    pub namespace: String,
-    pub kind: Kind,
-    pub resource: String,
+    pub target: Target,
     pub local_port: u16,
     pub remote_port: u16,
+}
+
+impl TunnelSpec {
+    pub fn is_ssm(&self) -> bool {
+        matches!(self.target, Target::Ssm { .. })
+    }
 }
 
 pub fn new_id() -> String {
@@ -56,21 +81,55 @@ fn kube_name_ok(s: &str) -> bool {
         && s.chars().all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '.')
 }
 
+fn host_ok(s: &str) -> bool {
+    !s.is_empty()
+        && s.len() <= 253
+        && !s.starts_with(['-', '.'])
+        && s.chars().all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '.')
+}
+
+fn plain_ok(s: &str) -> bool {
+    !s.is_empty() && !s.starts_with('-') && s.chars().all(|c| c.is_ascii_alphanumeric() || "._-@+".contains(c))
+}
+
+fn instance_ok(s: &str) -> bool {
+    let rest = s.strip_prefix("i-").or_else(|| s.strip_prefix("mi-"));
+    rest.is_some_and(|r| !r.is_empty() && r.chars().all(|c| c.is_ascii_hexdigit()))
+}
+
 /// Kiểm tra một tunnel so với các tunnel khác (đã loại chính nó).
 pub fn validate(spec: &TunnelSpec, others: &[TunnelSpec]) -> std::result::Result<(), String> {
     if spec.name.trim().is_empty() {
         return Err("Tên không được để trống".into());
     }
-    if let Some(c) = &spec.context {
-        if c.is_empty() || c.starts_with('-') {
-            return Err("Context không hợp lệ".into());
+    match &spec.target {
+        Target::Kube { context, namespace, resource, .. } => {
+            if let Some(c) = context {
+                if c.is_empty() || c.starts_with('-') {
+                    return Err("Context không hợp lệ".into());
+                }
+            }
+            if !kube_name_ok(namespace) {
+                return Err("Namespace không hợp lệ (chỉ chữ, số, '-' và '.')".into());
+            }
+            if !kube_name_ok(resource) {
+                return Err("Tên tài nguyên không hợp lệ (chỉ chữ, số, '-' và '.')".into());
+            }
         }
-    }
-    if !kube_name_ok(&spec.namespace) {
-        return Err("Namespace không hợp lệ (chỉ chữ, số, '-' và '.')".into());
-    }
-    if !kube_name_ok(&spec.resource) {
-        return Err("Tên tài nguyên không hợp lệ (chỉ chữ, số, '-' và '.')".into());
+        Target::Ssm { profile, region, instance_id, host, .. } => {
+            if !plain_ok(profile) {
+                return Err("Hãy chọn AWS profile".into());
+            }
+            if region.is_empty() || !region.chars().all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '-') {
+                return Err("Region không hợp lệ (vd ap-northeast-1)".into());
+            }
+            if !instance_ok(instance_id) {
+                return Err("Instance ID không hợp lệ (dạng i-0abc123)".into());
+            }
+            if !host_ok(host) {
+                return Err("Host đích không hợp lệ (chỉ chữ, số, '-' và '.')".into());
+            }
+        }
     }
     if spec.local_port < 1024 {
         return Err("Cổng local phải từ 1024 trở lên (cổng nhỏ hơn cần quyền root)".into());
@@ -89,31 +148,93 @@ pub fn validate(spec: &TunnelSpec, others: &[TunnelSpec]) -> std::result::Result
     Ok(())
 }
 
-/// Tham số cho kubectl; chỉ nghe trên 127.0.0.1.
-pub fn build_args(spec: &TunnelSpec) -> Vec<String> {
-    let mut a = vec!["port-forward".to_string(), "--address".into(), "127.0.0.1".into()];
-    if let Some(c) = &spec.context {
-        a.push("--context".into());
-        a.push(c.clone());
+/// Chương trình cần chạy và tham số. Kube chỉ nghe trên 127.0.0.1.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Program {
+    Kubectl,
+    Aws,
+}
+
+pub fn build_command(spec: &TunnelSpec) -> (Program, Vec<String>) {
+    match &spec.target {
+        Target::Kube { context, namespace, kind, resource } => {
+            let mut a = vec!["port-forward".to_string(), "--address".into(), "127.0.0.1".into()];
+            if let Some(c) = context {
+                a.push("--context".into());
+                a.push(c.clone());
+            }
+            a.push("-n".into());
+            a.push(namespace.clone());
+            a.push(format!("{}/{}", kind.as_str(), resource));
+            a.push(format!("{}:{}", spec.local_port, spec.remote_port));
+            (Program::Kubectl, a)
+        }
+        Target::Ssm { profile, region, instance_id, host, .. } => (
+            Program::Aws,
+            vec![
+                "ssm".into(),
+                "start-session".into(),
+                "--profile".into(),
+                profile.clone(),
+                "--region".into(),
+                region.clone(),
+                "--target".into(),
+                instance_id.clone(),
+                "--document-name".into(),
+                "AWS-StartPortForwardingSessionToRemoteHost".into(),
+                "--parameters".into(),
+                format!("host={host},portNumber={},localPortNumber={}", spec.remote_port, spec.local_port),
+            ],
+        ),
     }
-    a.push("-n".into());
-    a.push(spec.namespace.clone());
-    a.push(format!("{}/{}", spec.kind.as_str(), spec.resource));
-    a.push(format!("{}:{}", spec.local_port, spec.remote_port));
-    a
+}
+
+/// Khoá chung cho "tạo socket" và "spawn tiến trình con".
+///
+/// Trên macOS, std đặt cờ close-on-exec cho socket *sau* khi tạo nó. Nếu thread khác spawn đúng lúc đó,
+/// tiến trình con thừa kế socket và giữ cổng bận. Mọi chỗ bind thăm dò và mọi lần spawn đều lấy khoá này.
+pub static SPAWN_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
+
+/// Bind một cổng local, an toàn trước race spawn ở trên.
+pub fn bind_local(port: u16) -> std::io::Result<std::net::TcpListener> {
+    let _g = SPAWN_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+    std::net::TcpListener::bind(("127.0.0.1", port))
 }
 
 /// Cổng local có đang bị chiếm không.
 pub fn port_in_use(port: u16) -> bool {
-    std::net::TcpListener::bind(("127.0.0.1", port)).is_err()
+    bind_local(port).is_err()
 }
 
 pub fn load_specs(path: &Path) -> Result<Vec<TunnelSpec>> {
     match std::fs::read_to_string(path) {
         Ok(s) if s.trim().is_empty() => Ok(Vec::new()),
-        Ok(s) => serde_json::from_str(&s).map_err(|e| ops_core::Error::Parse(format!("tunnels.json: {e}"))),
+        Ok(s) => {
+            let perr = |e: serde_json::Error| ops_core::Error::Parse(format!("tunnels.json: {e}"));
+            let mut v: serde_json::Value = serde_json::from_str(&s).map_err(perr)?;
+            migrate_legacy(&mut v);
+            serde_json::from_value(v).map_err(perr)
+        }
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(Vec::new()),
         Err(e) => Err(ops_core::Error::Io(e)),
+    }
+}
+
+/// Bản đầu lưu phẳng (context/namespace/kind/resource nằm cạnh tên); gom vào `target: {Kube: ...}`.
+fn migrate_legacy(v: &mut serde_json::Value) {
+    let Some(items) = v.as_array_mut() else { return };
+    for item in items {
+        let Some(o) = item.as_object_mut() else { continue };
+        if o.contains_key("target") || !o.contains_key("namespace") {
+            continue;
+        }
+        let mut kube = serde_json::Map::new();
+        for k in ["context", "namespace", "kind", "resource"] {
+            if let Some(val) = o.remove(k) {
+                kube.insert(k.into(), val);
+            }
+        }
+        o.insert("target".into(), serde_json::json!({ "Kube": kube }));
     }
 }
 
@@ -123,20 +244,54 @@ pub fn save_specs(path: &Path, specs: &[TunnelSpec]) -> Result<()> {
 }
 
 #[cfg(test)]
-mod tests {
+pub mod tests {
     use super::*;
+
+    /// Cổng trống, không bao giờ cấp lại trong cùng tiến trình test (các test chạy song song).
+    /// Đếm tăng dần từ một mốc theo pid và chỉ thăm dò đúng cổng ứng viên, nên không đụng cổng đã cấp.
+    pub fn unique_port() -> u16 {
+        use std::sync::atomic::{AtomicU16, Ordering};
+        static NEXT: AtomicU16 = AtomicU16::new(0);
+        loop {
+            let n = NEXT.fetch_add(1, Ordering::SeqCst);
+            let port = 20000 + ((std::process::id() % 200) as u16) * 100 + (n % 100);
+            if !port_in_use(port) {
+                return port;
+            }
+        }
+    }
 
     pub fn spec(id: &str, name: &str, local: u16) -> TunnelSpec {
         TunnelSpec {
             id: id.into(),
             name: name.into(),
-            context: None,
-            namespace: "app".into(),
-            kind: Kind::Svc,
-            resource: "postgres".into(),
+            target: Target::Kube { context: None, namespace: "app".into(), kind: Kind::Svc, resource: "postgres".into() },
             local_port: local,
             remote_port: 5432,
         }
+    }
+
+    pub fn ssm(id: &str, name: &str, local: u16) -> TunnelSpec {
+        TunnelSpec {
+            id: id.into(),
+            name: name.into(),
+            target: Target::Ssm {
+                profile: "stock-dev-oauth".into(),
+                region: "ap-northeast-1".into(),
+                instance_id: "i-0abc123".into(),
+                instance_name: "bastion".into(),
+                host: "pic-dev.x.ap-northeast-1.rds.amazonaws.com".into(),
+            },
+            local_port: local,
+            remote_port: 5432,
+        }
+    }
+
+    fn with_kube(mut s: TunnelSpec, f: impl FnOnce(&mut Option<String>, &mut String, &mut Kind, &mut String)) -> TunnelSpec {
+        if let Target::Kube { context, namespace, kind, resource } = &mut s.target {
+            f(context, namespace, kind, resource);
+        }
+        s
     }
 
     #[test]
@@ -148,39 +303,49 @@ mod tests {
     }
 
     #[test]
-    fn args_for_svc_with_and_without_context() {
-        let mut s = spec("1", "db", 15432);
+    fn kube_command_with_and_without_context() {
+        let s = spec("1", "db", 15432);
         assert_eq!(
-            build_args(&s),
-            ["port-forward", "--address", "127.0.0.1", "-n", "app", "svc/postgres", "15432:5432"]
+            build_command(&s),
+            (Program::Kubectl, ["port-forward", "--address", "127.0.0.1", "-n", "app", "svc/postgres", "15432:5432"].map(String::from).to_vec())
         );
-        s.context = Some("arn:aws:eks:r:1:cluster/x".into());
-        s.kind = Kind::Pod;
-        s.resource = "api-0".into();
+        let s = with_kube(s, |c, _, k, r| {
+            *c = Some("arn:aws:eks:r:1:cluster/x".into());
+            *k = Kind::Pod;
+            *r = "api-0".into();
+        });
         assert_eq!(
-            build_args(&s),
+            build_command(&s).1,
             ["port-forward", "--address", "127.0.0.1", "--context", "arn:aws:eks:r:1:cluster/x", "-n", "app", "pod/api-0", "15432:5432"]
         );
     }
 
     #[test]
-    fn validate_rejects_bad_input_and_flag_injection() {
+    fn ssm_command_matches_the_users_script() {
+        let (prog, args) = build_command(&ssm("1", "rds", 15432));
+        assert_eq!(prog, Program::Aws);
+        assert_eq!(
+            args,
+            [
+                "ssm", "start-session", "--profile", "stock-dev-oauth", "--region", "ap-northeast-1", "--target", "i-0abc123",
+                "--document-name", "AWS-StartPortForwardingSessionToRemoteHost", "--parameters",
+                "host=pic-dev.x.ap-northeast-1.rds.amazonaws.com,portNumber=5432,localPortNumber=15432"
+            ]
+        );
+    }
+
+    #[test]
+    fn validate_kube_rejects_bad_input_and_flag_injection() {
         let ok = spec("1", "db", 15432);
         assert!(validate(&ok, &[]).is_ok());
         let mut b = ok.clone();
         b.name = "  ".into();
         assert!(validate(&b, &[]).is_err());
         for bad in ["--all", "-n", "", "a b", "x;y", ".hidden"] {
-            let mut b = ok.clone();
-            b.resource = bad.into();
-            assert!(validate(&b, &[]).is_err(), "resource {bad}");
-            let mut b = ok.clone();
-            b.namespace = bad.into();
-            assert!(validate(&b, &[]).is_err(), "namespace {bad}");
+            assert!(validate(&with_kube(ok.clone(), |_, _, _, r| *r = bad.into()), &[]).is_err(), "resource {bad}");
+            assert!(validate(&with_kube(ok.clone(), |_, n, _, _| *n = bad.into()), &[]).is_err(), "namespace {bad}");
         }
-        let mut b = ok.clone();
-        b.context = Some("--kubeconfig=/x".into());
-        assert!(validate(&b, &[]).is_err());
+        assert!(validate(&with_kube(ok.clone(), |c, _, _, _| *c = Some("--kubeconfig=/x".into())), &[]).is_err());
         let mut b = ok.clone();
         b.local_port = 80;
         assert!(validate(&b, &[]).unwrap_err().contains("1024"));
@@ -190,10 +355,30 @@ mod tests {
     }
 
     #[test]
-    fn validate_detects_duplicate_name_and_port() {
+    fn validate_ssm_fields_and_parameter_injection() {
+        assert!(validate(&ssm("1", "rds", 15432), &[]).is_ok());
+        let edit = |f: &dyn Fn(&mut String, &mut String, &mut String, &mut String)| {
+            let mut s = ssm("1", "rds", 15432);
+            if let Target::Ssm { profile, region, instance_id, host, .. } = &mut s.target {
+                f(profile, region, instance_id, host);
+            }
+            validate(&s, &[])
+        };
+        assert!(edit(&|p, _, _, _| *p = "".into()).is_err());
+        assert!(edit(&|p, _, _, _| *p = "--profile".into()).is_err());
+        assert!(edit(&|_, r, _, _| *r = "ap northeast".into()).is_err());
+        assert!(edit(&|_, _, i, _| *i = "bastion".into()).is_err());
+        assert!(edit(&|_, _, i, _| *i = "i-xyz".into()).is_err());
+        assert!(edit(&|_, _, _, h| *h = "db.example.com,portNumber=22".into()).is_err());
+        assert!(edit(&|_, _, _, h| *h = "".into()).is_err());
+        assert!(edit(&|_, _, i, _| *i = "mi-0abc".into()).is_ok());
+    }
+
+    #[test]
+    fn validate_detects_duplicate_name_and_port_across_kinds() {
         let other = spec("2", "DB", 15432);
-        assert!(validate(&spec("1", "db", 16000), &[other.clone()]).unwrap_err().contains("tên"));
-        assert!(validate(&spec("1", "cache", 15432), &[other]).unwrap_err().contains("15432"));
+        assert!(validate(&ssm("1", "db", 16000), &[other.clone()]).unwrap_err().contains("tên"));
+        assert!(validate(&ssm("1", "cache", 15432), &[other]).unwrap_err().contains("15432"));
     }
 
     #[test]
@@ -201,7 +386,7 @@ mod tests {
         let d = tempfile::tempdir().unwrap();
         let p = d.path().join("x/tunnels.json");
         assert!(load_specs(&p).unwrap().is_empty());
-        let v = vec![spec("1", "db", 15432), spec("2", "cache", 16379)];
+        let v = vec![spec("1", "db", 15432), ssm("2", "rds", 16379)];
         save_specs(&p, &v).unwrap();
         assert_eq!(load_specs(&p).unwrap(), v);
         std::fs::write(&p, "{not json").unwrap();
@@ -209,12 +394,33 @@ mod tests {
     }
 
     #[test]
+    fn loads_the_flat_format_written_by_the_first_version() {
+        let d = tempfile::tempdir().unwrap();
+        let p = d.path().join("tunnels.json");
+        std::fs::write(
+            &p,
+            r#"[{"id":"a","name":"db","context":null,"namespace":"app","kind":"Svc","resource":"postgres","local_port":15432,"remote_port":5432}]"#,
+        )
+        .unwrap();
+        let v = load_specs(&p).unwrap();
+        assert_eq!(v, vec![spec("a", "db", 15432)]);
+    }
+
+    #[test]
     fn port_in_use_detects_listener_and_ids_are_unique() {
-        let l = std::net::TcpListener::bind(("127.0.0.1", 0)).unwrap();
-        let port = l.local_addr().unwrap().port();
+        let port = unique_port();
+        let l = bind_local(port).unwrap();
         assert!(port_in_use(port));
         drop(l);
-        assert!(!port_in_use(port));
+        // Test song song có thể thăm dò cổng này trong tích tắc; thử lại vài lần.
+        let freed = (0..50).any(|_| {
+            let free = !port_in_use(port);
+            if !free {
+                std::thread::sleep(std::time::Duration::from_millis(10));
+            }
+            free
+        });
+        assert!(freed);
         assert_ne!(new_id(), new_id());
     }
 }
