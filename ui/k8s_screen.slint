@@ -1,0 +1,72 @@
+import { Button, ScrollView, Palette } from "std-widgets.slint";
+import { Theme, ContextRow } from "theme.slint";
+import { Dot, Tag, Card } from "components.slint";
+
+export component K8sScreen inherits Rectangle {
+    in property <[ContextRow]> contexts;
+    in-out property <string> confirm-name;
+    callback set-default(string);
+
+    VerticalLayout {
+        padding: Theme.pad; spacing: 8px;
+        Text { text: "Kubernetes context"; font-size: 18px; font-weight: 700; }
+        ScrollView {
+            VerticalLayout {
+                spacing: 8px;
+                for c in root.contexts: Card {
+                    highlighted: c.current;
+                    height: 62px;
+                    HorizontalLayout {
+                        padding: 10px; spacing: 10px;
+                        VerticalLayout {
+                            alignment: center; spacing: 3px;
+                            HorizontalLayout {
+                                spacing: 6px;
+                                Text { text: c.short-name; font-weight: 700; overflow: elide; vertical-alignment: center; }
+                                if c.is-eks: Tag { text: "EKS"; tint: Theme.eks; }
+                                if c.is-prod: Tag { text: "PROD"; tint: Theme.prod; }
+                            }
+                            HorizontalLayout {
+                                spacing: 6px;
+                                if c.profile != "": Dot { status: c.profile-status; y: 2px; }
+                                Text {
+                                    text: c.profile == "" ? "" : c.profile + (c.profile-status == 1 ? "" : (c.profile-status == 2 ? " · hết hạn, cần đăng nhập" : (c.profile-status == 3 ? " · lỗi" : "")));
+                                    font-size: 11px; opacity: 0.65; overflow: elide;
+                                }
+                            }
+                        }
+                        Rectangle { horizontal-stretch: 1; }
+                        Button {
+                            text: c.current ? "Mặc định" : "Đặt mặc định";
+                            primary: !c.current; enabled: !c.current;
+                            clicked => {
+                                if c.is-prod { root.confirm-name = c.name; } else { root.set-default(c.name); }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    if root.confirm-name != "": Rectangle {
+        background: #000000a0;
+        TouchArea { }
+        Rectangle {
+            width: 360px; height: 150px;
+            background: Palette.background; border-radius: Theme.radius;
+            border-width: 2px; border-color: Theme.prod;
+            VerticalLayout {
+                padding: 16px; spacing: 10px;
+                Text { text: "Đặt context PROD làm mặc định?"; font-weight: 700; color: Theme.prod; }
+                Text { text: root.confirm-name; font-size: 11px; wrap: word-wrap; }
+                Rectangle { vertical-stretch: 1; }
+                HorizontalLayout {
+                    spacing: 8px; alignment: end;
+                    Button { text: "Huỷ"; clicked => { root.confirm-name = ""; } }
+                    Button { text: "Đặt mặc định"; primary: true; clicked => { root.set-default(root.confirm-name); root.confirm-name = ""; } }
+                }
+            }
+        }
+    }
+}

@@ -1,0 +1,25 @@
+import { Theme } from "theme.slint";
+
+component Item inherits Rectangle {
+    in property <string> label;
+    in property <bool> active;
+    callback clicked;
+    height: 34px;
+    border-radius: 8px;
+    background: active ? Theme.card-selected : (ta.has-hover ? Theme.card : transparent);
+    Text { x: 12px; text: root.label; vertical-alignment: center; font-weight: root.active ? 700 : 400; }
+    ta := TouchArea { clicked => { root.clicked(); } }
+}
+
+export component Sidebar inherits Rectangle {
+    in-out property <int> page;
+    width: 150px;
+    VerticalLayout {
+        padding: 10px; spacing: 4px; alignment: start;
+        Text { text: "EvUp DevOps"; font-weight: 700; font-size: 13px; }
+        Rectangle { height: 8px; }
+        // Thêm mục mới = thêm một dòng Item + một màn hình trong app.slint.
+        Item { label: "AWS"; active: root.page == 0; clicked => { root.page = 0; } }
+        Item { label: "Kubernetes"; active: root.page == 1; clicked => { root.page = 1; } }
+    }
+}

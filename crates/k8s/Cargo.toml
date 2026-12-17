@@ -1,0 +1,12 @@
+[package]
+name = "evup-k8s"
+edition.workspace = true
+version.workspace = true
+
+[dependencies]
+evup-core = { version = "0.1.0", path = "../core" }
+serde = { version = "1.0.230", features = ["derive"] }
+serde_yaml_ng = "0.10.0"
+
+[dev-dependencies]
+tempfile = "3.27.0"

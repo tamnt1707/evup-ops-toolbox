@@ -1,0 +1,9 @@
+[package]
+name = "evup-core"
+edition.workspace = true
+version.workspace = true
+
+[dependencies]
+
+[dev-dependencies]
+tempfile = "3.27.0"

@@ -1,0 +1,51 @@
+import { Button, ScrollView } from "std-widgets.slint";
+import { Theme, ProfileRow } from "theme.slint";
+import { Dot, Card } from "components.slint";
+
+export component AwsScreen inherits Rectangle {
+    in property <[ProfileRow]> profiles;
+    in property <string> hint;
+    callback use-profile(string);
+    callback login(string);
+    callback check(string);
+    callback copy-hint();
+
+    VerticalLayout {
+        padding: Theme.pad; spacing: 8px;
+        Text { text: "AWS profile"; font-size: 18px; font-weight: 700; }
+        ScrollView {
+            VerticalLayout {
+                spacing: 8px;
+                for p in root.profiles: Card {
+                    highlighted: p.selected;
+                    height: 58px;
+                    HorizontalLayout {
+                        padding: 10px; spacing: 10px;
+                        Dot { status: p.status; y: (parent.height - self.height) / 2; }
+                        VerticalLayout {
+                            alignment: center;
+                            Text { text: p.name; font-weight: 700; overflow: elide; }
+                            Text { text: p.meta + (p.detail != "" ? "  ·  " + p.detail : ""); font-size: 11px; opacity: 0.65; overflow: elide; }
+                        }
+                        Rectangle { horizontal-stretch: 1; }
+                        if p.can-login && p.status != 1: Button { text: "Đăng nhập"; clicked => { root.login(p.name); } }
+                        Button { text: "Kiểm tra"; clicked => { root.check(p.name); } }
+                        Button { text: p.selected ? "Đang dùng" : "Dùng"; primary: !p.selected; enabled: !p.selected; clicked => { root.use-profile(p.name); } }
+                    }
+                }
+            }
+        }
+        Card {
+            height: 64px;
+            VerticalLayout {
+                padding: 10px; spacing: 4px;
+                Text { text: "Thêm dòng này vào ~/.zshrc để terminal mới dùng profile đang chọn:"; font-size: 11px; opacity: 0.7; }
+                HorizontalLayout {
+                    spacing: 8px;
+                    Text { text: root.hint; font-size: 11px; font-family: "Menlo"; vertical-alignment: center; overflow: elide; horizontal-stretch: 1; }
+                    Button { text: "Copy"; clicked => { root.copy-hint(); } }
+                }
+            }
+        }
+    }
+}

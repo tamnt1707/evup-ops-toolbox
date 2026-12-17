@@ -1,0 +1,31 @@
+import { Palette } from "std-widgets.slint";
+export global Theme {
+    out property <color> ok: #30b050;
+    out property <color> bad: #e5484d;
+    out property <color> unknown: #8a8f98;
+    out property <color> prod: #e5484d;
+    out property <color> eks: #3b82f6;
+    out property <color> card: Palette.color-scheme == ColorScheme.dark ? #26282c : #f4f5f7;
+    out property <color> card-selected: Palette.color-scheme == ColorScheme.dark ? #1f3350 : #e3eeff;
+    out property <length> pad: 12px;
+    out property <length> radius: 10px;
+}
+
+export struct ProfileRow {
+    name: string,
+    meta: string,
+    status: int, // 0 chưa rõ, 1 đã đăng nhập, 2 hết hạn, 3 lỗi
+    detail: string,
+    selected: bool,
+    can-login: bool,
+}
+
+export struct ContextRow {
+    name: string,
+    short-name: string,
+    is-eks: bool,
+    is-prod: bool,
+    current: bool,
+    profile: string,
+    profile-status: int,
+}

@@ -1,0 +1,12 @@
+[package]
+name = "evup-gui"
+edition.workspace = true
+version.workspace = true
+
+[dependencies]
+evup-app = { version = "0.1.0", path = "../app" }
+evup-aws = { version = "0.1.0", path = "../aws" }
+slint = "1.19.1"
+
+[build-dependencies]
+slint-build = "1.19.1"

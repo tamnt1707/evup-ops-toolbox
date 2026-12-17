@@ -1,0 +1,28 @@
+import { Button } from "std-widgets.slint";
+import { Theme } from "theme.slint";
+
+export component Dot inherits Rectangle {
+    in property <int> status;
+    width: 10px; height: 10px; border-radius: 5px;
+    background: status == 1 ? Theme.ok : (status == 0 ? Theme.unknown : Theme.bad);
+}
+
+export component Tag inherits Rectangle {
+    in property <string> text;
+    in property <color> tint;
+    height: 18px;
+    border-radius: 4px;
+    background: tint.with-alpha(0.18);
+    border-width: 1px;
+    border-color: tint;
+    HorizontalLayout {
+        padding-left: 6px; padding-right: 6px;
+        Text { text: root.text; color: root.tint; font-size: 10px; font-weight: 700; vertical-alignment: center; }
+    }
+}
+
+export component Card inherits Rectangle {
+    in property <bool> highlighted;
+    background: highlighted ? Theme.card-selected : Theme.card;
+    border-radius: Theme.radius;
+}
