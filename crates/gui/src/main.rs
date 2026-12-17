@@ -1,5 +1,5 @@
-use evup_app::{AppState, Controller, Paths};
-use evup_aws::{LoginStatus, ProfileKind};
+use ops_app::{AppState, Controller, Paths};
+use ops_aws::{LoginStatus, ProfileKind};
 use slint::{ComponentHandle, ModelRc, SharedString, VecModel};
 use std::time::Duration;
 
@@ -47,7 +47,7 @@ fn push_state(ui: &AppWindow, s: &AppState, hint: &str) {
                 status: code,
                 detail: detail.into(),
                 selected: s.selected.as_deref() == Some(&p.name),
-                can_login: evup_aws::login_command(p).is_some(),
+                can_login: ops_aws::login_command(p).is_some(),
             }
         })
         .collect();
@@ -73,7 +73,7 @@ fn push_state(ui: &AppWindow, s: &AppState, hint: &str) {
 fn main() -> Result<(), slint::PlatformError> {
     let ui = AppWindow::new()?;
     let paths = Paths::default_home();
-    let hint = evup_app::envfile::source_hint(&paths.env_file);
+    let hint = ops_app::envfile::source_hint(&paths.env_file);
 
     let weak = ui.as_weak();
     let h = hint.clone();
@@ -97,6 +97,17 @@ fn main() -> Result<(), slint::PlatformError> {
     wire!(check_profile, on_check);
     wire!(login_profile, on_login);
     wire!(set_default_context, on_set_default);
+    wire!(delete_profile, on_delete_profile);
+    {
+        let c = ctl.clone();
+        let weak = ui.as_weak();
+        ui.on_request_delete(move |n| {
+            if let Some(ui) = weak.upgrade() {
+                ui.set_delete_warning(c.delete_warning(&n).into());
+                ui.set_delete_name(n);
+            }
+        });
+    }
     {
         let c = ctl.clone();
         ui.on_refresh(move || {

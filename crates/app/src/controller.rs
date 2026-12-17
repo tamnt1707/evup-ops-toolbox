@@ -1,12 +1,12 @@
 use crate::{envfile, AppState, Paths};
-use evup_aws::{LoginStatus, Profile};
+use ops_aws::{LoginStatus, Profile};
 use std::collections::HashMap;
 use std::sync::{Arc, Mutex};
 
 pub type Checker = Arc<dyn Fn(&Profile) -> LoginStatus + Send + Sync>;
 pub type Spawner = Arc<dyn Fn(Box<dyn FnOnce() + Send>) + Send + Sync>;
 pub type OnChange = Arc<dyn Fn(AppState) + Send + Sync>;
-pub type Login = Arc<dyn Fn(&Profile) -> evup_core::Result<()> + Send + Sync>;
+pub type Login = Arc<dyn Fn(&Profile) -> ops_core::Result<()> + Send + Sync>;
 
 #[derive(Clone)]
 pub struct Controller {
@@ -24,7 +24,7 @@ impl Controller {
     pub fn new(paths: Paths, on_change: impl Fn(AppState) + Send + Sync + 'static) -> Self {
         Self::with_parts(
             paths,
-            Arc::new(evup_aws::check_login),
+            Arc::new(ops_aws::check_login),
             Arc::new(|f| {
                 std::thread::spawn(f);
             }),
@@ -41,7 +41,7 @@ impl Controller {
             spawner,
             on_change,
             checks: Arc::new(Mutex::new(HashMap::new())),
-            login: Arc::new(evup_aws::run_login),
+            login: Arc::new(ops_aws::run_login),
         }
     }
 
@@ -67,8 +67,8 @@ impl Controller {
 
     /// Nạp lại profile + context; check login các profile auto-check được.
     pub fn refresh_all(&self) {
-        let profiles = evup_aws::load_profiles(&self.paths.aws_config, &self.paths.aws_credentials);
-        let kube = evup_k8s::load_kubeconfig(&self.paths.kubeconfig);
+        let profiles = ops_aws::load_profiles(&self.paths.aws_config, &self.paths.aws_credentials);
+        let kube = ops_k8s::load_kubeconfig(&self.paths.kubeconfig);
         let selected = envfile::read_env(&self.paths.env_file);
         let mut errs = Vec::new();
         self.mutate(|s| {
@@ -176,8 +176,8 @@ impl Controller {
     /// Nạp lại file cấu hình cục bộ (không gọi `aws`); chỉ báo UI khi có gì đổi.
     /// Dùng để bắt thay đổi do công cụ khác (kubectx, aws configure...) mà không cần sự kiện focus.
     pub fn reload_files(&self) {
-        let profiles = evup_aws::load_profiles(&self.paths.aws_config, &self.paths.aws_credentials);
-        let kube = evup_k8s::load_kubeconfig(&self.paths.kubeconfig);
+        let profiles = ops_aws::load_profiles(&self.paths.aws_config, &self.paths.aws_credentials);
+        let kube = ops_k8s::load_kubeconfig(&self.paths.kubeconfig);
         let selected = envfile::read_env(&self.paths.env_file);
         let cur = self.snapshot();
         let mut changed = cur.selected != selected;
@@ -195,8 +195,46 @@ impl Controller {
         self.refresh_all();
     }
 
+    /// Nội dung cảnh báo cho hộp xác nhận xoá profile.
+    pub fn delete_warning(&self, name: &str) -> String {
+        let s = self.snapshot();
+        let cfg = std::fs::read_to_string(&self.paths.aws_config).unwrap_or_default();
+        let mut msg = format!(
+            "Xoá profile \"{name}\" khỏi {} và {}, kể cả access key. Bản sao lưu: *.ops-bak cùng thư mục.",
+            self.paths.aws_config.display(),
+            self.paths.aws_credentials.display()
+        );
+        let deps = ops_aws::dependents_in(&cfg, name);
+        if !deps.is_empty() {
+            msg.push_str(&format!(" Profile dùng nó làm source_profile (sẽ hỏng): {}.", deps.join(", ")));
+        }
+        let ctxs: Vec<&str> = s.contexts.iter().filter(|c| c.aws_profile.as_deref() == Some(name)).map(|c| c.name.as_str()).collect();
+        if !ctxs.is_empty() {
+            msg.push_str(&format!(" Kube context đang dùng nó: {}.", ctxs.join(", ")));
+        }
+        if s.selected.as_deref() == Some(name) {
+            msg.push_str(" Đây là profile đang chọn, file env cũng sẽ bị xoá.");
+        }
+        msg
+    }
+
+    pub fn delete_profile(&self, name: &str) {
+        match ops_aws::remove_profile(&self.paths.aws_config, &self.paths.aws_credentials, name) {
+            Ok(r) if r.config_changed || r.credentials_changed => {
+                if self.snapshot().selected.as_deref() == Some(name) {
+                    if let Err(e) = envfile::clear_env(&self.paths.env_file) {
+                        self.mutate(|s| s.error = Some(format!("không xoá được file env: {e}")));
+                    }
+                }
+                self.refresh_all();
+            }
+            Ok(_) => self.mutate(|s| s.error = Some(format!("không tìm thấy profile {name}"))),
+            Err(e) => self.mutate(|s| s.error = Some(format!("xoá profile: {e}"))),
+        }
+    }
+
     pub fn set_default_context(&self, name: &str) {
-        match evup_k8s::set_current_context(&self.paths.kubeconfig, name) {
+        match ops_k8s::set_current_context(&self.paths.kubeconfig, name) {
             Ok(()) => self.mutate(|s| s.current_context = Some(name.to_string())),
             Err(e) => self.mutate(|s| s.error = Some(format!("đặt context: {e}"))),
         }
@@ -240,7 +278,7 @@ mod tests {
             aws_config: r.join("config"),
             aws_credentials: r.join("credentials"),
             kubeconfig: r.join("kube"),
-            env_file: r.join("cfg/evup/env"),
+            env_file: r.join("cfg/ops/env"),
         };
         let calls = Arc::new(Mutex::new(Vec::new()));
         let changes = Arc::new(AtomicUsize::new(0));
@@ -302,7 +340,7 @@ mod tests {
         f.c.refresh_all();
         f.c.set_default_context("b-prod");
         assert_eq!(f.c.snapshot().current_context.as_deref(), Some("b-prod"));
-        assert_eq!(evup_k8s::load_kubeconfig(&f.paths.kubeconfig).unwrap().current.as_deref(), Some("b-prod"));
+        assert_eq!(ops_k8s::load_kubeconfig(&f.paths.kubeconfig).unwrap().current.as_deref(), Some("b-prod"));
         f.c.set_default_context("zzz");
         assert!(f.c.snapshot().error.is_some());
     }
@@ -391,7 +429,7 @@ mod tests {
         let r2 = ran.clone();
         let c = f.c.clone().with_login(Arc::new(move |p| {
             r2.lock().unwrap().push(p.name.clone());
-            Err(evup_core::Error::Command("boom".into()))
+            Err(ops_core::Error::Command("boom".into()))
         }));
         c.refresh_all();
         f.calls.lock().unwrap().clear();
@@ -409,9 +447,35 @@ mod tests {
         f.c.reload_files();
         assert_eq!(f.changes.load(Ordering::SeqCst), n, "không đổi thì không báo UI");
         // công cụ khác đổi current-context
-        evup_k8s::set_current_context(&f.paths.kubeconfig, "b-prod").unwrap();
+        ops_k8s::set_current_context(&f.paths.kubeconfig, "b-prod").unwrap();
         f.c.reload_files();
         assert_eq!(f.c.snapshot().current_context.as_deref(), Some("b-prod"));
         assert!(f.changes.load(Ordering::SeqCst) > n);
+    }
+
+    #[test]
+    fn delete_profile_removes_keys_backs_up_clears_env_and_refreshes() {
+        let f = fx(KUBE);
+        f.c.refresh_all();
+        f.c.select_profile("dev");
+        let w = f.c.delete_warning("dev");
+        assert!(w.contains("rolep") && w.contains("access key") && w.contains("đang chọn"), "{w}");
+        f.c.delete_profile("dev");
+        let s = f.c.snapshot();
+        assert!(s.profiles.iter().all(|(p, _)| p.name != "dev"));
+        assert_eq!(s.selected, None);
+        assert!(!f.paths.env_file.exists());
+        assert!(!std::fs::read_to_string(&f.paths.aws_credentials).unwrap().contains("[dev]"));
+        assert!(ops_aws::backup_path(&f.paths.aws_credentials).exists());
+    }
+
+    #[test]
+    fn delete_unknown_profile_reports_error_and_changes_nothing() {
+        let f = fx(KUBE);
+        f.c.refresh_all();
+        let before = std::fs::read_to_string(&f.paths.aws_config).unwrap();
+        f.c.delete_profile("nope");
+        assert!(f.c.snapshot().error.unwrap().contains("nope"));
+        assert_eq!(std::fs::read_to_string(&f.paths.aws_config).unwrap(), before);
     }
 }

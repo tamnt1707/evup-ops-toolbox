@@ -1,4 +1,4 @@
-use evup_core::{atomic_write, Result};
+use ops_core::{atomic_write, Result};
 use std::path::Path;
 
 /// Quote kiểu sh: 'a'\''b'.
@@ -21,6 +21,15 @@ pub fn read_env(path: &Path) -> Option<String> {
     let v = line.trim_start_matches("export AWS_PROFILE=");
     let inner = v.strip_prefix('\'')?.strip_suffix('\'')?;
     Some(inner.replace("'\\''", "'"))
+}
+
+/// Xoá file env (khi profile đang chọn bị xoá). Không có file thì coi như xong.
+pub fn clear_env(path: &Path) -> Result<()> {
+    match std::fs::remove_file(path) {
+        Ok(()) => Ok(()),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(()),
+        Err(e) => Err(ops_core::Error::Io(e)),
+    }
 }
 
 pub fn source_hint(path: &Path) -> String {
@@ -57,6 +66,6 @@ mod tests {
 
     #[test]
     fn hint_mentions_path() {
-        assert!(source_hint(Path::new("/h/.config/evup-devops/env")).contains("source \"/h/.config/evup-devops/env\""));
+        assert!(source_hint(Path::new("/h/.config/ops-toolbox/env")).contains("source \"/h/.config/ops-toolbox/env\""));
     }
 }

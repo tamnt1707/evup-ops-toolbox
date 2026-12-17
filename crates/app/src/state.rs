@@ -1,5 +1,5 @@
-use evup_aws::{LoginStatus, Profile};
-use evup_k8s::Context;
+use ops_aws::{LoginStatus, Profile};
+use ops_k8s::Context;
 use std::path::PathBuf;
 
 #[derive(Debug, Clone)]
@@ -17,7 +17,7 @@ impl Paths {
             aws_config: home.join(".aws/config"),
             aws_credentials: home.join(".aws/credentials"),
             kubeconfig: pick_kubeconfig(kubeconfig_env().as_deref(), &home),
-            env_file: home.join(".config/evup-devops/env"),
+            env_file: home.join(".config/ops-toolbox/env"),
         }
     }
 }
@@ -28,9 +28,9 @@ fn kubeconfig_env() -> Option<String> {
         return Some(v);
     }
     let shell = std::env::var("SHELL").unwrap_or_else(|_| "/bin/zsh".into());
-    let out = evup_core::run_cmd(
+    let out = ops_core::run_cmd(
         &shell,
-        &["-ilc", "printf '__EVUP_KC__%s__EVUP_END__' \"$KUBECONFIG\""],
+        &["-ilc", "printf '__OPS_KC__%s__OPS_END__' \"$KUBECONFIG\""],
         std::time::Duration::from_secs(3),
     )
     .ok()?;
@@ -39,8 +39,8 @@ fn kubeconfig_env() -> Option<String> {
 
 /// Lấy giá trị giữa hai marker, bỏ qua mọi thứ shell rc in ra.
 pub fn parse_marked(out: &str) -> Option<String> {
-    let start = out.find("__EVUP_KC__")? + "__EVUP_KC__".len();
-    let end = out[start..].find("__EVUP_END__")? + start;
+    let start = out.find("__OPS_KC__")? + "__OPS_KC__".len();
+    let end = out[start..].find("__OPS_END__")? + start;
     let v = out[start..end].trim();
     (!v.is_empty()).then(|| v.to_string())
 }
@@ -86,8 +86,8 @@ mod tests {
 
     #[test]
     fn parse_marked_ignores_shell_noise() {
-        assert_eq!(parse_marked("welcome!\n__EVUP_KC__/a:/b__EVUP_END__\nbye"), Some("/a:/b".into()));
-        assert_eq!(parse_marked("noise __EVUP_KC____EVUP_END__"), None);
+        assert_eq!(parse_marked("welcome!\n__OPS_KC__/a:/b__OPS_END__\nbye"), Some("/a:/b".into()));
+        assert_eq!(parse_marked("noise __OPS_KC____OPS_END__"), None);
         assert_eq!(parse_marked("no markers"), None);
     }
 

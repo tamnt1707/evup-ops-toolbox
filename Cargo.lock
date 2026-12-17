@@ -1122,52 +1122,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "evup-app"
-version = "0.1.0"
-dependencies = [
- "evup-aws",
- "evup-core",
- "evup-k8s",
- "tempfile",
-]
-
-[[package]]
-name = "evup-aws"
-version = "0.1.0"
-dependencies = [
- "evup-core",
- "serde_json",
- "tempfile",
-]
-
-[[package]]
-name = "evup-core"
-version = "0.1.0"
-dependencies = [
- "tempfile",
-]
-
-[[package]]
-name = "evup-gui"
-version = "0.1.0"
-dependencies = [
- "evup-app",
- "evup-aws",
- "slint",
- "slint-build",
-]
-
-[[package]]
-name = "evup-k8s"
-version = "0.1.0"
-dependencies = [
- "evup-core",
- "serde",
- "serde_yaml_ng",
- "tempfile",
-]
-
-[[package]]
 name = "fastrand"
 version = "2.5.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -3129,6 +3083,52 @@ checksum = "9f7c3e4beb33f85d45ae3e3a1792185706c8e16d043238c593331cc7cd313b50"
 dependencies = [
  "critical-section",
  "portable-atomic",
+]
+
+[[package]]
+name = "ops-app"
+version = "0.1.0"
+dependencies = [
+ "ops-aws",
+ "ops-core",
+ "ops-k8s",
+ "tempfile",
+]
+
+[[package]]
+name = "ops-aws"
+version = "0.1.0"
+dependencies = [
+ "ops-core",
+ "serde_json",
+ "tempfile",
+]
+
+[[package]]
+name = "ops-core"
+version = "0.1.0"
+dependencies = [
+ "tempfile",
+]
+
+[[package]]
+name = "ops-gui"
+version = "0.1.0"
+dependencies = [
+ "ops-app",
+ "ops-aws",
+ "slint",
+ "slint-build",
+]
+
+[[package]]
+name = "ops-k8s"
+version = "0.1.0"
+dependencies = [
+ "ops-core",
+ "serde",
+ "serde_yaml_ng",
+ "tempfile",
 ]
 
 [[package]]

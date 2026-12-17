@@ -1,5 +1,5 @@
 [package]
-name = "evup-core"
+name = "ops-core"
 edition.workspace = true
 version.workspace = true
 

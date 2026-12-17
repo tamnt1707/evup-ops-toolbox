@@ -1,51 +1,104 @@
-import { Button, ScrollView } from "std-widgets.slint";
+import { ScrollView } from "std-widgets.slint";
 import { Theme, ProfileRow } from "theme.slint";
-import { Dot, Card } from "components.slint";
+import { Btn, Pill, StatusPill, Card, PageHeader, Modal } from "components.slint";
 
 export component AwsScreen inherits Rectangle {
     in property <[ProfileRow]> profiles;
     in property <string> hint;
+    in-out property <string> delete-name;
+    in property <string> delete-warning;
+    callback request-delete(string);
+    callback delete-profile(string);
     callback use-profile(string);
     callback login(string);
     callback check(string);
     callback copy-hint();
+    callback refresh();
 
     VerticalLayout {
-        padding: Theme.pad; spacing: 8px;
-        Text { text: "AWS profile"; font-size: 18px; font-weight: 700; }
-        ScrollView {
+        padding: 20px;
+        padding-top: 18px;
+        spacing: 14px;
+        PageHeader {
+            title: "AWS profile";
+            subtitle: root.profiles.length + " profile · chọn để dùng trong terminal";
+            refresh => { root.refresh(); }
+        }
+        if root.profiles.length == 0: Rectangle {
+            vertical-stretch: 1;
+            Text {
+                text: "Không tìm thấy profile trong ~/.aws/config";
+                color: Theme.muted; font-size: 13px;
+                horizontal-alignment: center; vertical-alignment: center;
+            }
+        }
+        if root.profiles.length > 0: ScrollView {
             VerticalLayout {
                 spacing: 8px;
                 for p in root.profiles: Card {
                     highlighted: p.selected;
-                    height: 58px;
+                    height: 60px;
                     HorizontalLayout {
-                        padding: 10px; spacing: 10px;
-                        Dot { status: p.status; y: (parent.height - self.height) / 2; }
+                        padding-left: 16px;
+                        padding-right: 12px;
+                        spacing: 8px;
                         VerticalLayout {
                             alignment: center;
-                            Text { text: p.name; font-weight: 700; overflow: elide; }
-                            Text { text: p.meta + (p.detail != "" ? "  ·  " + p.detail : ""); font-size: 11px; opacity: 0.65; overflow: elide; }
+                            spacing: 3px;
+                            horizontal-stretch: 1;
+                            Text { text: p.name; font-size: 14px; font-weight: 700; color: Theme.text; overflow: elide; }
+                            Text {
+                                text: p.meta + (p.detail != "" ? "  ·  " + p.detail : "");
+                                font-size: 11px; color: Theme.muted; overflow: elide;
+                            }
                         }
-                        Rectangle { horizontal-stretch: 1; }
-                        if p.can-login && p.status != 1: Button { text: "Đăng nhập"; clicked => { root.login(p.name); } }
-                        Button { text: "Kiểm tra"; clicked => { root.check(p.name); } }
-                        Button { text: p.selected ? "Đang dùng" : "Dùng"; primary: !p.selected; enabled: !p.selected; clicked => { root.use-profile(p.name); } }
+                        VerticalLayout { alignment: center; StatusPill { status: p.status; } }
+                        if p.can-login && p.status != 1: VerticalLayout {
+                            alignment: center;
+                            Btn { text: "Đăng nhập"; kind: 0; clicked => { root.login(p.name); } }
+                        }
+                        VerticalLayout { alignment: center; Btn { text: "Kiểm tra"; clicked => { root.check(p.name); } } }
+                        VerticalLayout {
+                            alignment: center;
+                            if p.selected: Pill { text: "✓ Đang dùng"; tint: Theme.accent; height: 26px; border-radius: 6px; }
+                            if !p.selected: Btn { text: "Dùng"; kind: 1; clicked => { root.use-profile(p.name); } }
+                        }
+                        VerticalLayout { alignment: center; Btn { text: "Xoá"; kind: 3; clicked => { root.request-delete(p.name); } } }
                     }
                 }
             }
         }
         Card {
-            height: 64px;
+            height: 74px;
             VerticalLayout {
-                padding: 10px; spacing: 4px;
-                Text { text: "Thêm dòng này vào ~/.zshrc để terminal mới dùng profile đang chọn:"; font-size: 11px; opacity: 0.7; }
+                padding: 12px;
+                spacing: 6px;
+                Text { text: "Dùng profile đang chọn trong terminal mới: thêm dòng này vào ~/.zshrc"; font-size: 11px; color: Theme.muted; }
                 HorizontalLayout {
                     spacing: 8px;
-                    Text { text: root.hint; font-size: 11px; font-family: "Menlo"; vertical-alignment: center; overflow: elide; horizontal-stretch: 1; }
-                    Button { text: "Copy"; clicked => { root.copy-hint(); } }
+                    Rectangle {
+                        horizontal-stretch: 1;
+                        height: 28px;
+                        border-radius: 6px;
+                        background: Theme.dark ? #17181b : #f1f2f5;
+                        Text {
+                            x: 10px; width: parent.width - 20px;
+                            text: root.hint; font-size: 11px; font-family: "Menlo";
+                            vertical-alignment: center; overflow: elide; color: Theme.text-dim;
+                        }
+                    }
+                    Btn { text: "Copy"; clicked => { root.copy-hint(); } }
                 }
             }
         }
+    }
+
+    if root.delete-name != "": Modal {
+        title: "Xoá profile " + root.delete-name + "?";
+        body: root.delete-warning;
+        confirm-text: "Xoá";
+        danger: true;
+        cancel => { root.delete-name = ""; }
+        confirm => { root.delete-profile(root.delete-name); root.delete-name = ""; }
     }
 }

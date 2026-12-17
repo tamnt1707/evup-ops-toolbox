@@ -1,5 +1,5 @@
 use crate::profile::{Profile, ProfileKind};
-use evup_core::{run_cmd, Result};
+use ops_core::{run_cmd, Result};
 use std::time::Duration;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -42,7 +42,7 @@ pub fn check_login_with(aws_bin: &str, profile: &Profile) -> LoginStatus {
         Duration::from_secs(10),
     ) {
         Ok(o) => interpret_sts(o.status_ok, &o.stdout, &o.stderr),
-        Err(evup_core::Error::Timeout) => LoginStatus::Error("timeout".into()),
+        Err(ops_core::Error::Timeout) => LoginStatus::Error("timeout".into()),
         Err(e) => LoginStatus::Error(e.to_string()),
     }
 }
@@ -91,13 +91,13 @@ pub fn run_login(profile: &Profile) -> Result<()> {
 
 pub fn run_login_with(aws_bin: &str, profile: &Profile) -> Result<()> {
     let cmd = login_command(profile)
-        .ok_or_else(|| evup_core::Error::Command("profile này không hỗ trợ đăng nhập từ app".into()))?;
+        .ok_or_else(|| ops_core::Error::Command("profile này không hỗ trợ đăng nhập từ app".into()))?;
     let args: Vec<&str> = cmd[1..].iter().map(String::as_str).collect();
     let out = run_cmd(aws_bin, &args, Duration::from_secs(300))?;
     if out.status_ok {
         Ok(())
     } else {
-        Err(evup_core::Error::Command(out.stderr.lines().next().unwrap_or("đăng nhập thất bại").to_string()))
+        Err(ops_core::Error::Command(out.stderr.lines().next().unwrap_or("đăng nhập thất bại").to_string()))
     }
 }
 

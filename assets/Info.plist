@@ -2,10 +2,10 @@
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
 <plist version="1.0">
 <dict>
-    <key>CFBundleName</key><string>EvUp DevOps</string>
-    <key>CFBundleDisplayName</key><string>EvUp DevOps</string>
-    <key>CFBundleIdentifier</key><string>cloud.evup.devops</string>
-    <key>CFBundleExecutable</key><string>evup-devops</string>
+    <key>CFBundleName</key><string>Ops Toolbox</string>
+    <key>CFBundleDisplayName</key><string>Ops Toolbox</string>
+    <key>CFBundleIdentifier</key><string>app.opstoolbox</string>
+    <key>CFBundleExecutable</key><string>ops-toolbox</string>
     <key>CFBundleVersion</key><string>0.1.0</string>
     <key>CFBundleShortVersionString</key><string>0.1.0</string>
     <key>CFBundlePackageType</key><string>APPL</string>

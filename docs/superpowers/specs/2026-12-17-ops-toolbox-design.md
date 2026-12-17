@@ -1,4 +1,4 @@
-# EvUp DevOps — thiết kế bản đầu
+# Ops Toolbox — thiết kế bản đầu
 
 Ngày: 2026-12-17
 
@@ -36,7 +36,7 @@ Chọn Slint theo ưu tiên nhẹ + UI/UX tốt. (Người dùng đã chọn.)
 
 ## Cấu trúc (Cargo workspace)
 ```
-evup-devops/
+ops-toolbox/
 ├─ Cargo.toml
 ├─ crates/
 │  ├─ core/   # kiểu chung, lỗi, chạy lệnh ngoài (có timeout)
@@ -55,7 +55,9 @@ Quy tắc: `aws`, `k8s`, `app` không biết gì về Slint → test được kh
 Cửa sổ nhỏ, sidebar trái chọn màn hình (AWS, Kubernetes), sau này thêm mục mới. Màn AWS: danh sách profile, mỗi dòng có chấm trạng thái, nút "Dùng"/"Đăng nhập". Màn Kubernetes: danh sách context, nhãn EKS/PROD, nút "Đặt mặc định".
 
 ## Quyết định của người dùng
-- **Tác động của "Dùng profile"**: app ghi `~/.config/evup-devops/env` (`export AWS_PROFILE=<tên>`, ghi atomic) mỗi khi đổi profile. Người dùng tự thêm một dòng `source` vào `.zshrc`; app hiển thị dòng cần thêm và nút copy. Không sửa `~/.aws/config`. Không làm CLI riêng ở bản này.
+- **Tác động của "Dùng profile"**: app ghi `~/.config/ops-toolbox/env` (`export AWS_PROFILE=<tên>`, ghi atomic) mỗi khi đổi profile. Người dùng tự thêm một dòng `source` vào `.zshrc`; app hiển thị dòng cần thêm và nút copy. Không sửa `~/.aws/config`. Không làm CLI riêng ở bản này.
+
+- **Nút Xoá profile (thêm 2026-12-17)**: xoá cả section trong `~/.aws/config` lẫn `~/.aws/credentials` (kể cả access key), có hộp xác nhận cảnh báo profile phụ thuộc/kube context/profile đang chọn, sao lưu cả hai file sang `*.ops-bak` trước khi sửa. Đây là ngoại lệ duy nhất của quy tắc "không sửa `~/.aws/config`".
 
 ## Các quyết định của mình (người dùng có thể sửa)
 - **Nhận diện EKS**: context có exec gọi `aws eks get-token` hoặc cluster ARN dạng `arn:aws:eks:`. **Nhận diện PROD**: tên chứa `prod`/`production`, không phân biệt hoa thường. Đặt context PROD làm mặc định phải qua hộp xác nhận. Danh sách PROD tự cấu hình để sau.

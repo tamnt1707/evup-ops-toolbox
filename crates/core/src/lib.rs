@@ -101,7 +101,7 @@ pub fn atomic_write(path: &Path, contents: &str) -> Result<()> {
         .map(|d| d.subsec_nanos())
         .unwrap_or(0);
     let mut tmp = target.as_os_str().to_owned();
-    tmp.push(format!(".evup-tmp-{}-{nanos}", std::process::id()));
+    tmp.push(format!(".ops-tmp-{}-{nanos}", std::process::id()));
     let tmp = std::path::PathBuf::from(tmp);
     let res = (|| -> std::io::Result<()> {
         let mut f = std::fs::OpenOptions::new().write(true).create_new(true).mode(mode).open(&tmp)?;

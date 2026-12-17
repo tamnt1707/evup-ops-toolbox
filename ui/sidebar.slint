@@ -6,18 +6,43 @@ component Item inherits Rectangle {
     callback clicked;
     height: 34px;
     border-radius: 8px;
-    background: active ? Theme.card-selected : (ta.has-hover ? Theme.card : transparent);
-    Text { x: 12px; text: root.label; vertical-alignment: center; font-weight: root.active ? 700 : 400; }
-    ta := TouchArea { clicked => { root.clicked(); } }
+    background: active ? Theme.accent.with-alpha(0.16) : (ta.has-hover ? Theme.hover : transparent);
+    Rectangle {
+        x: 0; y: (parent.height - self.height) / 2;
+        width: 3px; height: 16px; border-radius: 2px;
+        background: Theme.accent;
+        visible: root.active;
+    }
+    Text {
+        x: 14px;
+        text: root.label;
+        vertical-alignment: center;
+        font-size: 13px;
+        font-weight: root.active ? 700 : 500;
+        color: root.active ? Theme.accent : Theme.text;
+    }
+    ta := TouchArea { mouse-cursor: pointer; clicked => { root.clicked(); } }
 }
 
 export component Sidebar inherits Rectangle {
     in-out property <int> page;
-    width: 150px;
+    width: 176px;
+    background: Theme.sidebar;
+    Rectangle { x: parent.width - 1px; width: 1px; background: Theme.border; }
     VerticalLayout {
-        padding: 10px; spacing: 4px; alignment: start;
-        Text { text: "EvUp DevOps"; font-weight: 700; font-size: 13px; }
-        Rectangle { height: 8px; }
+        padding: 14px;
+        spacing: 4px;
+        alignment: start;
+        HorizontalLayout {
+            spacing: 8px;
+            padding-bottom: 14px;
+            Rectangle {
+                width: 24px; height: 24px; border-radius: 7px; background: Theme.accent;
+                Text { text: "E"; color: #ffffff; font-weight: 800; font-size: 14px; horizontal-alignment: center; vertical-alignment: center; }
+            }
+            Text { text: "Ops Toolbox"; font-weight: 700; font-size: 13px; vertical-alignment: center; color: Theme.text; }
+        }
+        Text { text: "CÔNG CỤ"; font-size: 10px; font-weight: 700; color: Theme.muted; }
         // Thêm mục mới = thêm một dòng Item + một màn hình trong app.slint.
         Item { label: "AWS"; active: root.page == 0; clicked => { root.page = 0; } }
         Item { label: "Kubernetes"; active: root.page == 1; clicked => { root.page = 1; } }

@@ -1,4 +1,4 @@
-# EvUp DevOps v1 Implementation Plan
+# Ops Toolbox v1 Implementation Plan
 
 > **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:subagent-driven-development (recommended) or superpowers:executing-plans to implement this plan task-by-task. Steps use checkbox (`- [ ]`) syntax for tracking.
 
@@ -8,7 +8,7 @@
 
 **Tech Stack:** Rust 1.99, Slint (bản mới nhất trên crates.io, tra docs bằng Context7 trước khi viết code Slint), `serde` + một crate YAML còn được bảo trì, `tempfile` cho test.
 
-**Spec:** `docs/superpowers/specs/2026-12-17-evup-devops-design.md`
+**Spec:** `docs/superpowers/specs/2026-12-17-ops-toolbox-design.md`
 
 Thư mục chưa là git repo và người dùng chưa yêu cầu commit, nên plan không có bước commit. Không commit trừ khi người dùng bảo.
 
@@ -16,7 +16,7 @@ Thư mục chưa là git repo và người dùng chưa yêu cầu commit, nên p
 - Chỉ macOS; gọi `aws` CLI v2 bên ngoài, không nhúng AWS SDK.
 - Không bao giờ đọc/ghi giá trị secret trong `~/.aws/credentials`: chỉ lấy tên section.
 - Không sửa `~/.aws/config`. Chỉ sửa `~/.kube/config` ở dòng `current-context:`, ghi atomic (file tạm + rename), giữ nguyên phần còn lại.
-- File env: `~/.config/evup-devops/env` chứa `export AWS_PROFILE=<tên>`.
+- File env: `~/.config/ops-toolbox/env` chứa `export AWS_PROFILE=<tên>`.
 - Check login: `aws sts get-caller-identity --profile X`, có timeout (10s).
 - Tự check nền chỉ cho profile không tương tác (Static, Sso, LoginSession); Role/Other chỉ khi bấm. Check khi mở app, khi focus, và mỗi 60s cho profile đang chọn.
 - Context tên chứa `prod` (không phân biệt hoa thường) là PROD; đặt PROD làm mặc định phải qua hộp xác nhận.
@@ -47,16 +47,16 @@ Thư mục chưa là git repo và người dùng chưa yêu cầu commit, nên p
   - `pub fn atomic_write(path: &Path, contents: &str) -> Result<()>` (tạo thư mục cha, ghi file tạm cùng thư mục rồi rename)
 
 - [ ] **Step 1: Test** `run_cmd_captures_stdout` (`echo hi` → `stdout.trim()=="hi"`, `status_ok`), `run_cmd_times_out` (`sleep 5` với timeout 200ms → `Err(Error::Timeout)`), `run_cmd_missing_program_is_error`, `atomic_write_creates_parent_and_replaces` (ghi 2 lần, đọc lại = lần 2).
-- [ ] **Step 2:** `cargo test -p evup-core` → FAIL (chưa có hàm).
+- [ ] **Step 2:** `cargo test -p ops-core` → FAIL (chưa có hàm).
 - [ ] **Step 3:** Implement theo Interfaces. `run_cmd` spawn tiến trình, đọc output ở thread riêng, poll `try_wait` đến hết timeout rồi `kill`.
-- [ ] **Step 4:** `cargo test -p evup-core` → PASS.
+- [ ] **Step 4:** `cargo test -p ops-core` → PASS.
 
 ### Task 2: `aws` — parse profile
 
 **Files:** Create `crates/aws/{Cargo.toml,src/lib.rs,src/profile.rs}`; test trong `profile.rs`.
 
 **Interfaces:**
-- Consumes: `evup_core::Result`
+- Consumes: `ops_core::Result`
 - Produces:
   - `pub enum ProfileKind { Static, Sso, LoginSession, Role, Other }`
   - `pub struct Profile { pub name: String, pub kind: ProfileKind, pub region: Option<String> }`
@@ -68,7 +68,7 @@ Thư mục chưa là git repo và người dùng chưa yêu cầu commit, nên p
   - `config="[profile stock-dev]\nregion = ap-northeast-1\n[profile stock-dev-oauth]\nlogin_session = arn:aws:iam::1:user/x\nregion = ap-northeast-1\n"`, `credentials="[stock-dev]\naws_access_key_id = X\n"` → `stock-dev` là `Static` (có trong credentials), `stock-dev-oauth` là `LoginSession`, region đúng.
   - `sso_session`/`sso_start_url` → `Sso`; `role_arn` hoặc `source_profile` → `Role`; `[default]` → tên `default`; comment `#`/`;` và dòng trống bị bỏ qua; profile chỉ có trong credentials xuất hiện đúng 1 lần; test khẳng định không có field nào chứa giá trị `aws_access_key_id`.
   - `auto_checkable`: Role/Other=false.
-- [ ] **Step 2:** `cargo test -p evup-aws` → FAIL.
+- [ ] **Step 2:** `cargo test -p ops-aws` → FAIL.
 - [ ] **Step 3:** Parser INI viết tay (không crate), thứ tự ưu tiên kind: Role > LoginSession > Sso > Static > Other.
 - [ ] **Step 4:** PASS.
 
@@ -77,7 +77,7 @@ Thư mục chưa là git repo và người dùng chưa yêu cầu commit, nên p
 **Files:** Create `crates/aws/src/login.rs`; export từ `lib.rs`.
 
 **Interfaces:**
-- Consumes: `Profile`, `evup_core::run_cmd`
+- Consumes: `Profile`, `ops_core::run_cmd`
 - Produces:
   - `pub enum LoginStatus { LoggedIn { identity: String }, Expired, Error(String), Unknown }`
   - `pub fn check_login_with(aws_bin: &str, profile: &Profile) -> LoginStatus` (timeout 10s)
@@ -94,7 +94,7 @@ Thư mục chưa là git repo và người dùng chưa yêu cầu commit, nên p
 **Files:** Create `crates/k8s/{Cargo.toml,src/lib.rs}`; test trong `lib.rs`.
 
 **Interfaces:**
-- Consumes: `evup_core::{Result, atomic_write}`
+- Consumes: `ops_core::{Result, atomic_write}`
 - Produces:
   - `pub struct Context { pub name: String, pub cluster: String, pub is_eks: bool, pub is_prod: bool, pub aws_profile: Option<String> }`
   - `pub struct KubeConfig { pub contexts: Vec<Context>, pub current: Option<String> }`
@@ -132,22 +132,22 @@ Thư mục chưa là git repo và người dùng chưa yêu cầu commit, nên p
 
 **Interfaces:**
 - Consumes: `app::{Controller, AppState, Paths}`
-- Produces: binary `evup-devops` (cửa sổ ~720×520).
+- Produces: binary `ops-toolbox` (cửa sổ ~720×520).
 
 - [ ] **Step 1:** Tra docs Slint hiện hành bằng Context7 (đường dẫn `.slint` trong `build.rs`, `invoke_from_event_loop`, `Timer`, model).
 - [ ] **Step 2:** `theme.slint` (màu/spacing, hỗ trợ dark/light theo hệ thống); `sidebar.slint` (mục AWS, Kubernetes; thêm mục mới = thêm 1 dòng).
 - [ ] **Step 3:** `aws_screen.slint`: mỗi dòng profile có chấm trạng thái (xanh/đỏ/xám), tên, region, nút "Dùng", nút "Đăng nhập" (chỉ khi `login_command` có), nút "Kiểm tra"; khung hiển thị `source_hint` kèm nút copy.
 - [ ] **Step 4:** `k8s_screen.slint`: mỗi context có nhãn EKS, nhãn PROD đỏ, profile + trạng thái đăng nhập của nó, cảnh báo nếu hết hạn, nút "Đặt mặc định" (PROD → hộp xác nhận trước khi gọi `set_default_context`).
 - [ ] **Step 5:** `main.rs`: tạo `Controller`, đẩy `AppState` sang model Slint qua `invoke_from_event_loop`; `refresh_all()` khi mở và khi cửa sổ được focus; `slint::Timer` 60s gọi `tick()`.
-- [ ] **Step 6:** Chạy `cargo run -p evup-gui`, kiểm tra tay trên máy: thấy `stock-dev`, `stock-dev-oauth`, 3 context; chọn profile → `~/.config/evup-devops/env` đúng nội dung; chuyển context dev rồi trả lại `orbstack` (xác nhận bằng `kubectl config current-context`); prod hiện hộp xác nhận. Đo RSS bằng `ps -o rss= -p <pid>` và ghi lại con số.
+- [ ] **Step 6:** Chạy `cargo run -p ops-gui`, kiểm tra tay trên máy: thấy `stock-dev`, `stock-dev-oauth`, 3 context; chọn profile → `~/.config/ops-toolbox/env` đúng nội dung; chuyển context dev rồi trả lại `orbstack` (xác nhận bằng `kubectl config current-context`); prod hiện hộp xác nhận. Đo RSS bằng `ps -o rss= -p <pid>` và ghi lại con số.
 
 ### Task 7: Đóng gói `.app` cục bộ
 
 **Files:** Create `xtask/{Cargo.toml,src/main.rs}`, `assets/Info.plist`, `.cargo/config.toml` (alias `xtask`)
 
-- [ ] **Step 1: Test** `bundle_layout_is_correct` trong xtask: hàm `bundle(release_bin: &Path, out: &Path)` tạo `EvUp DevOps.app/Contents/{Info.plist,MacOS/evup-devops}` (binary có quyền thực thi, plist có `CFBundleExecutable=evup-devops`).
-- [ ] **Step 2:** FAIL. **Step 3:** Implement; `cargo xtask bundle` chạy `cargo build --release -p evup-gui` rồi gọi `bundle`. Không ký.
-- [ ] **Step 4:** `cargo test --workspace` PASS, `cargo xtask bundle` rồi `open "target/bundle/EvUp DevOps.app"` mở được.
+- [ ] **Step 1: Test** `bundle_layout_is_correct` trong xtask: hàm `bundle(release_bin: &Path, out: &Path)` tạo `Ops Toolbox.app/Contents/{Info.plist,MacOS/ops-toolbox}` (binary có quyền thực thi, plist có `CFBundleExecutable=ops-toolbox`).
+- [ ] **Step 2:** FAIL. **Step 3:** Implement; `cargo xtask bundle` chạy `cargo build --release -p ops-gui` rồi gọi `bundle`. Không ký.
+- [ ] **Step 4:** `cargo test --workspace` PASS, `cargo xtask bundle` rồi `open "target/bundle/Ops Toolbox.app"` mở được.
 
 ## Self-review
 - Spec coverage: profile list/select/env file (T2,T5,T6), check login & login (T3), kube context/EKS/PROD/xác nhận/profile↔context (T4,T6), check nền theo loại + focus + 60s (T5,T6), `.app` cục bộ (T7), cấu trúc mở rộng (T1, sidebar T6).

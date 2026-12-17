@@ -1,4 +1,4 @@
-use evup_core::Result;
+use ops_core::Result;
 use std::collections::BTreeMap;
 use std::path::Path;
 
@@ -110,7 +110,7 @@ pub fn load_profiles(config_path: &Path, credentials_path: &Path) -> Result<Vec<
     let read = |p: &Path| match std::fs::read_to_string(p) {
         Ok(s) => Ok(s),
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(String::new()),
-        Err(e) => Err(evup_core::Error::Io(e)),
+        Err(e) => Err(ops_core::Error::Io(e)),
     };
     Ok(parse_profiles(&read(config_path)?, &read(credentials_path)?))
 }

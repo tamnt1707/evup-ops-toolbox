@@ -1,10 +1,10 @@
 [package]
-name = "evup-aws"
+name = "ops-aws"
 edition.workspace = true
 version.workspace = true
 
 [dependencies]
-evup-core = { version = "0.1.0", path = "../core" }
+ops-core = { version = "0.1.0", path = "../core" }
 serde_json = "1.0.157"
 
 [dev-dependencies]

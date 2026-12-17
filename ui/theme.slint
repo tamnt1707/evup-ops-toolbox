@@ -1,13 +1,29 @@
 import { Palette } from "std-widgets.slint";
+
 export global Theme {
-    out property <color> ok: #30b050;
+    out property <bool> dark: Palette.color-scheme == ColorScheme.dark;
+
+    out property <color> bg: dark ? #1b1c20 : #ffffff;
+    out property <color> sidebar: dark ? #222328 : #f4f5f7;
+    out property <color> card: dark ? #25272c : #ffffff;
+    out property <color> card-selected: dark ? #1f2a44 : #eef3ff;
+    out property <color> border: dark ? #34373e : #e3e5ea;
+    out property <color> hover: dark ? #30333a : #eceef2;
+
+    out property <color> text: dark ? #eceef2 : #1a1c21;
+    out property <color> text-dim: dark ? #a3a8b3 : #5d6370;
+    out property <color> muted: dark ? #8a8f9b : #7b8190;
+
+    out property <color> accent: #4f7cff;
+    out property <color> accent-hover: #6a91ff;
+    out property <color> accent-press: #3d68e6;
+    out property <color> ok: #2fb457;
+    out property <color> warn: #e0a526;
     out property <color> bad: #e5484d;
-    out property <color> unknown: #8a8f98;
-    out property <color> prod: #e5484d;
-    out property <color> eks: #3b82f6;
-    out property <color> card: Palette.color-scheme == ColorScheme.dark ? #26282c : #f4f5f7;
-    out property <color> card-selected: Palette.color-scheme == ColorScheme.dark ? #1f3350 : #e3eeff;
-    out property <length> pad: 12px;
+    out property <color> bad-hover: #f0646a;
+    out property <color> eks: #4f9bff;
+    out property <color> btn-disabled: dark ? #2b2d33 : #eceef2;
+
     out property <length> radius: 10px;
 }
 
