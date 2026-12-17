@@ -37,6 +37,24 @@ export component Btn inherits Rectangle {
     }
 }
 
+// Nút vuông chỉ có ký hiệu, dùng cho thao tác phụ.
+export component IconBtn inherits Rectangle {
+    in property <string> glyph;
+    callback clicked;
+    width: 26px;
+    height: 26px;
+    border-radius: 6px;
+    background: ta.pressed ? Theme.border : (ta.has-hover ? Theme.hover : transparent);
+    Text {
+        text: root.glyph;
+        font-size: 16px;
+        color: ta.has-hover ? Theme.text : Theme.muted;
+        horizontal-alignment: center;
+        vertical-alignment: center;
+    }
+    ta := TouchArea { mouse-cursor: pointer; clicked => { root.clicked(); } }
+}
+
 export component Pill inherits Rectangle {
     in property <string> text;
     in property <color> tint;

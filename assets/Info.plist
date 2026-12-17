@@ -5,6 +5,7 @@
     <key>CFBundleName</key><string>Ops Toolbox</string>
     <key>CFBundleDisplayName</key><string>Ops Toolbox</string>
     <key>CFBundleIdentifier</key><string>app.opstoolbox</string>
+    <key>CFBundleIconFile</key><string>AppIcon</string>
     <key>CFBundleExecutable</key><string>ops-toolbox</string>
     <key>CFBundleVersion</key><string>0.1.0</string>
     <key>CFBundleShortVersionString</key><string>0.1.0</string>

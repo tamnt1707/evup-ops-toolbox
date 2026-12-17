@@ -1,6 +1,6 @@
 import { ScrollView } from "std-widgets.slint";
 import { Theme, ProfileRow } from "theme.slint";
-import { Btn, Pill, StatusPill, Card, PageHeader, Modal } from "components.slint";
+import { Btn, IconBtn, Pill, StatusPill, Card, PageHeader, Modal } from "components.slint";
 
 export component AwsScreen inherits Rectangle {
     in property <[ProfileRow]> profiles;
@@ -57,7 +57,7 @@ export component AwsScreen inherits Rectangle {
                             alignment: center;
                             Btn { text: "Đăng nhập"; kind: 0; clicked => { root.login(p.name); } }
                         }
-                        VerticalLayout { alignment: center; Btn { text: "Kiểm tra"; clicked => { root.check(p.name); } } }
+                        VerticalLayout { alignment: center; IconBtn { glyph: "↻"; clicked => { root.check(p.name); } } }
                         VerticalLayout {
                             alignment: center;
                             if p.selected: Pill { text: "✓ Đang dùng"; tint: Theme.accent; height: 26px; border-radius: 6px; }

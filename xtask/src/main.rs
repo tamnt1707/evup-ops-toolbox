@@ -7,13 +7,16 @@ fn workspace_root() -> PathBuf {
 }
 
 /// Tạo `<out>/Ops Toolbox.app/Contents/{Info.plist,MacOS/ops-toolbox}`.
-fn bundle(release_bin: &Path, plist: &Path, out: &Path) -> std::io::Result<PathBuf> {
+fn bundle(release_bin: &Path, plist: &Path, icon: &Path, out: &Path) -> std::io::Result<PathBuf> {
     use std::os::unix::fs::PermissionsExt;
     let app = out.join("Ops Toolbox.app");
     let _ = std::fs::remove_dir_all(&app);
     let macos = app.join("Contents/MacOS");
     std::fs::create_dir_all(&macos)?;
     std::fs::copy(plist, app.join("Contents/Info.plist"))?;
+    let res = app.join("Contents/Resources");
+    std::fs::create_dir_all(&res)?;
+    std::fs::copy(icon, res.join("AppIcon.icns"))?;
     let dst = macos.join("ops-toolbox");
     std::fs::copy(release_bin, &dst)?;
     std::fs::set_permissions(&dst, std::fs::Permissions::from_mode(0o755))?;
@@ -33,6 +36,7 @@ fn main() {
             let app = bundle(
                 &root.join("target/release/ops-gui"),
                 &root.join("assets/Info.plist"),
+                &root.join("assets/AppIcon.icns"),
                 &root.join("target/bundle"),
             )
             .expect("bundle");
@@ -53,11 +57,14 @@ mod tests {
         let bin = d.path().join("bin");
         std::fs::write(&bin, "x").unwrap();
         let plist = workspace_root().join("assets/Info.plist");
-        let app = bundle(&bin, &plist, &d.path().join("out")).unwrap();
+        let icon = workspace_root().join("assets/AppIcon.icns");
+        let app = bundle(&bin, &plist, &icon, &d.path().join("out")).unwrap();
+        assert!(app.join("Contents/Resources/AppIcon.icns").is_file());
         let exe = app.join("Contents/MacOS/ops-toolbox");
         assert!(exe.is_file());
         assert_ne!(std::fs::metadata(&exe).unwrap().permissions().mode() & 0o111, 0);
         let p = std::fs::read_to_string(app.join("Contents/Info.plist")).unwrap();
+        assert!(p.contains("<key>CFBundleIconFile</key><string>AppIcon</string>"));
         assert!(p.contains("<key>CFBundleExecutable</key><string>ops-toolbox</string>"));
     }
 }
