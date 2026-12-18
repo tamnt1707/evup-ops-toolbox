@@ -22,7 +22,7 @@ component Picker inherits VerticalLayout {
         }
         Btn { text: "↻"; clicked => { root.rescan(); } }
     }
-    if root.note != "": Text { text: root.note; font-size: 11px; color: root.note == "Đang quét…" ? Theme.muted : Theme.bad; wrap: word-wrap; }
+    if root.note != "": Text { text: root.note; font-size: 11px; color: root.note == @tr("Scanning…") ? Theme.muted : Theme.bad; wrap: word-wrap; }
 }
 
 component Field inherits VerticalLayout {
@@ -41,15 +41,15 @@ export component TunnelScreen inherits Rectangle {
         spacing: 14px;
         PageHeader {
             title: "Port forward";
-            subtitle: TunnelForm.tunnels.length + " tunnel · kubectl hoặc AWS SSM";
-            action-text: "＋ Thêm tunnel";
+            subtitle: @tr("Tunnels: {0} · kubectl or AWS SSM", TunnelForm.tunnels.length);
+            action-text: @tr("＋ Add tunnel");
             action => { TunnelForm.new-tunnel(); }
             refresh => { root.refresh(); }
         }
         if TunnelForm.tunnels.length == 0: Rectangle {
             vertical-stretch: 1;
             Text {
-                text: "Chưa có tunnel nào. Bấm “＋ Thêm tunnel” để tạo.";
+                text: @tr("No tunnel yet. Click “＋ Add tunnel” to create one.");
                 color: Theme.muted; font-size: 13px;
                 horizontal-alignment: center; vertical-alignment: center;
             }
@@ -83,17 +83,17 @@ export component TunnelScreen inherits Rectangle {
                         VerticalLayout {
                             alignment: center;
                             Pill {
-                                text: t.status == 1 ? "Đang chạy" : (t.status == 2 ? "Lỗi" : (t.status == 3 ? "Đang kết nối" : "Đã dừng"));
+                                text: t.status == 1 ? @tr("Running") : (t.status == 2 ? @tr("Error") : (t.status == 3 ? @tr("Connecting") : @tr("Stopped")));
                                 tint: t.status == 1 ? Theme.ok : (t.status == 2 ? Theme.bad : (t.status == 3 ? Theme.warn : Theme.muted));
                             }
                         }
                         VerticalLayout {
                             alignment: center;
-                            if t.status == 1 || t.status == 3: Btn { text: "Dừng"; clicked => { TunnelForm.stop(t.id); } }
-                            if t.status == 0 || t.status == 2: Btn { text: "Bắt đầu"; kind: 1; clicked => { TunnelForm.start(t.id); } }
+                            if t.status == 1 || t.status == 3: Btn { text: @tr("Stop"); clicked => { TunnelForm.stop(t.id); } }
+                            if t.status == 0 || t.status == 2: Btn { text: @tr("Start"); kind: 1; clicked => { TunnelForm.start(t.id); } }
                         }
-                        VerticalLayout { alignment: center; Btn { text: "Sửa"; clicked => { TunnelForm.edit-tunnel(t.id); } } }
-                        VerticalLayout { alignment: center; Btn { text: "Xoá"; kind: 3; clicked => { TunnelForm.delete-name = t.name; TunnelForm.delete-id = t.id; } } }
+                        VerticalLayout { alignment: center; Btn { text: @tr("Edit"); clicked => { TunnelForm.edit-tunnel(t.id); } } }
+                        VerticalLayout { alignment: center; Btn { text: @tr("Delete"); kind: 3; clicked => { TunnelForm.delete-name = t.name; TunnelForm.delete-id = t.id; } } }
                     }
                 }
             }
@@ -120,11 +120,11 @@ export component TunnelScreen inherits Rectangle {
                 padding: 20px;
                 spacing: 10px;
                 alignment: start;
-                Text { text: TunnelForm.id == "" ? "Thêm tunnel" : "Sửa tunnel"; font-size: 15px; font-weight: 700; color: Theme.text; }
+                Text { text: TunnelForm.id == "" ? @tr("Add tunnel") : @tr("Edit tunnel"); font-size: 15px; font-weight: 700; color: Theme.text; }
                 HorizontalLayout {
                     spacing: 10px;
-                    Field { label: "Loại tunnel"; ComboBox { model: ["Kubernetes (kubectl)", "AWS SSM → RDS / host"]; current-index <=> TunnelForm.type-index; selected => { TunnelForm.type-changed(); } } }
-                    Field { label: "Tên"; LineEdit { text <=> TunnelForm.name; placeholder-text: "vd: postgres dev"; } }
+                    Field { label: @tr("Tunnel type"); ComboBox { model: ["Kubernetes (kubectl)", "AWS SSM → RDS / host"]; current-index <=> TunnelForm.type-index; selected => { TunnelForm.type-changed(); } } }
+                    Field { label: @tr("Name"); LineEdit { text <=> TunnelForm.name; placeholder-text: @tr("e.g. postgres dev"); } }
                 }
 
                 if TunnelForm.type-index == 0: VerticalLayout {
@@ -136,9 +136,9 @@ export component TunnelScreen inherits Rectangle {
                         chosen(i) => { TunnelForm.choose("ns", i); }
                         rescan => { TunnelForm.rescan("ns"); }
                     }
-                    Field { label: "Loại"; ComboBox { model: ["Service (svc)", "Pod"]; current-index <=> TunnelForm.kind-index; selected => { TunnelForm.kind-changed(); } } }
+                    Field { label: @tr("Kind"); ComboBox { model: ["Service (svc)", "Pod"]; current-index <=> TunnelForm.kind-index; selected => { TunnelForm.kind-changed(); } } }
                     Picker {
-                        label: TunnelForm.kind-index == 1 ? "Pod (đang chạy)" : "Service";
+                        label: TunnelForm.kind-index == 1 ? @tr("Pod (running)") : "Service";
                         options: TunnelForm.res-options; index <=> TunnelForm.res-index; note: TunnelForm.res-note;
                         chosen(i) => { TunnelForm.choose("res", i); }
                         rescan => { TunnelForm.rescan("res"); }
@@ -152,27 +152,27 @@ export component TunnelScreen inherits Rectangle {
                         Field {
                             label: "AWS profile";
                             // No dropdown for a single profile (Slint's one-item popup shows a needless scrollbar).
-                            if TunnelForm.profile-options.length <= 1: LineEdit { read-only: true; text: TunnelForm.profile-options.length == 1 ? TunnelForm.profile-options[0] : "Chưa có profile"; }
+                            if TunnelForm.profile-options.length <= 1: LineEdit { read-only: true; text: TunnelForm.profile-options.length == 1 ? TunnelForm.profile-options[0] : @tr("No profile"); }
                             if TunnelForm.profile-options.length > 1: ComboBox { model: TunnelForm.profile-options; current-index <=> TunnelForm.profile-index; selected => { TunnelForm.profile-changed(); } }
                         }
                         Field {
                             label: "Region";
                             LineEdit {
                                 text <=> TunnelForm.region;
-                                placeholder-text: "vd: ap-northeast-1";
+                                placeholder-text: @tr("e.g. ap-northeast-1");
                                 accepted => { TunnelForm.region-changed(); }
                                 changed has-focus => { if !self.has-focus { TunnelForm.region-changed(); } }
                             }
                         }
                     }
                     Picker {
-                        label: "Bastion (EC2 đang chạy)";
+                        label: @tr("Bastion (running EC2)");
                         options: TunnelForm.inst-options; index <=> TunnelForm.inst-index; note: TunnelForm.inst-note;
                         chosen(i) => { TunnelForm.choose("inst", i); }
                         rescan => { TunnelForm.rescan("inst"); }
                     }
                     Picker {
-                        label: "Database đích (RDS)";
+                        label: @tr("Target database (RDS)");
                         options: TunnelForm.db-options; index <=> TunnelForm.db-index; note: TunnelForm.db-note;
                         chosen(i) => { TunnelForm.choose("db", i); }
                         rescan => { TunnelForm.rescan("db"); }
@@ -181,25 +181,25 @@ export component TunnelScreen inherits Rectangle {
 
                 HorizontalLayout {
                     spacing: 10px;
-                    Field { label: "Cổng local (máy bạn)"; LineEdit { text <=> TunnelForm.local; input-type: InputType.number; placeholder-text: "vd: 15432"; } }
-                    Field { label: "Cổng đích"; LineEdit { text <=> TunnelForm.remote; input-type: InputType.number; placeholder-text: "vd: 5432"; } }
+                    Field { label: @tr("Local port (your machine)"); LineEdit { text <=> TunnelForm.local; input-type: InputType.number; placeholder-text: @tr("e.g. 15432"); } }
+                    Field { label: @tr("Remote port"); LineEdit { text <=> TunnelForm.remote; input-type: InputType.number; placeholder-text: @tr("e.g. 5432"); } }
                 }
                 if TunnelForm.error != "": Text { text: TunnelForm.error; color: Theme.bad; font-size: 12px; wrap: word-wrap; }
                 HorizontalLayout {
                     padding-top: 6px;
                     spacing: 8px;
                     alignment: end;
-                    Btn { text: "Huỷ"; clicked => { TunnelForm.open = false; } }
-                    Btn { text: "Lưu"; kind: 1; clicked => { TunnelForm.save(); } }
+                    Btn { text: @tr("Cancel"); clicked => { TunnelForm.open = false; } }
+                    Btn { text: @tr("Save"); kind: 1; clicked => { TunnelForm.save(); } }
                 }
             }
         }
     }
 
     if TunnelForm.delete-id != "": Modal {
-        title: "Xoá tunnel " + TunnelForm.delete-name + "?";
-        body: "Tunnel sẽ bị dừng (nếu đang chạy) và xoá khỏi danh sách.";
-        confirm-text: "Xoá";
+        title: @tr("Delete tunnel {0}?", TunnelForm.delete-name);
+        body: @tr("The tunnel is stopped (if running) and removed from the list.");
+        confirm-text: @tr("Delete");
         danger: true;
         cancel => { TunnelForm.delete-id = ""; }
         confirm => { TunnelForm.remove(TunnelForm.delete-id); TunnelForm.delete-id = ""; }

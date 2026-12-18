@@ -1,3 +1,4 @@
+use ops_core::tr;
 use ops_core::{atomic_write, Result};
 use serde::{Deserialize, Serialize};
 use std::path::Path;
@@ -70,7 +71,7 @@ pub fn parse_port(s: &str, field: &str) -> std::result::Result<u16, String> {
     let t = s.trim();
     match t.parse::<u32>() {
         Ok(p) if (1..=65535).contains(&p) => Ok(p as u16),
-        _ => Err(format!("{field} phải là số từ 1 đến 65535")),
+        _ => Err(tr!("{field} must be a number from 1 to 65535", "{field} phải là số từ 1 đến 65535")),
     }
 }
 
@@ -100,49 +101,49 @@ fn instance_ok(s: &str) -> bool {
 /// Validate a tunnel against the other tunnels (itself excluded).
 pub fn validate(spec: &TunnelSpec, others: &[TunnelSpec]) -> std::result::Result<(), String> {
     if spec.name.trim().is_empty() {
-        return Err("Tên không được để trống".into());
+        return Err(tr!("The name cannot be empty", "Tên không được để trống"));
     }
     match &spec.target {
         Target::Kube { context, namespace, resource, .. } => {
             if let Some(c) = context {
                 if c.is_empty() || c.starts_with('-') {
-                    return Err("Context không hợp lệ".into());
+                    return Err(tr!("Invalid context", "Context không hợp lệ"));
                 }
             }
             if !kube_name_ok(namespace) {
-                return Err("Namespace không hợp lệ (chỉ chữ, số, '-' và '.')".into());
+                return Err(tr!("Invalid namespace (letters, digits, '-' and '.' only)", "Namespace không hợp lệ (chỉ chữ, số, '-' và '.')"));
             }
             if !kube_name_ok(resource) {
-                return Err("Tên tài nguyên không hợp lệ (chỉ chữ, số, '-' và '.')".into());
+                return Err(tr!("Invalid resource name (letters, digits, '-' and '.' only)", "Tên tài nguyên không hợp lệ (chỉ chữ, số, '-' và '.')"));
             }
         }
         Target::Ssm { profile, region, instance_id, host, .. } => {
             if !plain_ok(profile) {
-                return Err("Hãy chọn AWS profile".into());
+                return Err(tr!("Choose an AWS profile", "Hãy chọn AWS profile"));
             }
             if region.is_empty() || !region.chars().all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '-') {
-                return Err("Region không hợp lệ (vd ap-northeast-1)".into());
+                return Err(tr!("Invalid region (e.g. ap-northeast-1)", "Region không hợp lệ (vd ap-northeast-1)"));
             }
             if !instance_ok(instance_id) {
-                return Err("Instance ID không hợp lệ (dạng i-0abc123)".into());
+                return Err(tr!("Invalid instance ID (like i-0abc123)", "Instance ID không hợp lệ (dạng i-0abc123)"));
             }
             if !host_ok(host) {
-                return Err("Host đích không hợp lệ (chỉ chữ, số, '-' và '.')".into());
+                return Err(tr!("Invalid target host (letters, digits, '-' and '.' only)", "Host đích không hợp lệ (chỉ chữ, số, '-' và '.')"));
             }
         }
     }
     if spec.local_port < 1024 {
-        return Err("Cổng local phải từ 1024 trở lên (cổng nhỏ hơn cần quyền root)".into());
+        return Err(tr!("The local port must be 1024 or higher (lower ports need root)", "Cổng local phải từ 1024 trở lên (cổng nhỏ hơn cần quyền root)"));
     }
     if spec.remote_port == 0 {
-        return Err("Cổng đích phải từ 1 đến 65535".into());
+        return Err(tr!("The remote port must be from 1 to 65535", "Cổng đích phải từ 1 đến 65535"));
     }
     for o in others {
         if o.name.trim().eq_ignore_ascii_case(spec.name.trim()) {
-            return Err(format!("Đã có tunnel tên \"{}\"", o.name));
+            return Err(tr!("A tunnel named \"{}\" already exists", "Đã có tunnel tên \"{}\"", o.name));
         }
         if o.local_port == spec.local_port {
-            return Err(format!("Cổng local {} đã dùng bởi tunnel \"{}\"", spec.local_port, o.name));
+            return Err(tr!("Local port {} is already used by tunnel \"{}\"", "Cổng local {} đã dùng bởi tunnel \"{}\"", spec.local_port, o.name));
         }
     }
     Ok(())
@@ -298,7 +299,7 @@ pub mod tests {
     fn parse_port_rules() {
         assert_eq!(parse_port(" 5432 ", "Cổng").unwrap(), 5432);
         for bad in ["", "0", "65536", "-1", "abc", "80.5"] {
-            assert!(parse_port(bad, "Cổng local").unwrap_err().starts_with("Cổng local"), "{bad}");
+            assert!(parse_port(bad, "Local port").unwrap_err().starts_with("Local port"), "{bad}");
         }
     }
 
@@ -377,7 +378,7 @@ pub mod tests {
     #[test]
     fn validate_detects_duplicate_name_and_port_across_kinds() {
         let other = spec("2", "DB", 15432);
-        assert!(validate(&ssm("1", "db", 16000), &[other.clone()]).unwrap_err().contains("tên"));
+        assert!(validate(&ssm("1", "db", 16000), &[other.clone()]).unwrap_err().contains("named"));
         assert!(validate(&ssm("1", "cache", 15432), &[other]).unwrap_err().contains("15432"));
     }
 

@@ -1,0 +1,233 @@
+msgid ""
+msgstr ""
+"Content-Type: text/plain; charset=UTF-8\n"
+"Language: vi\n"
+"Plural-Forms: nplurals=1; plural=0;\n"
+
+msgid "Profiles: {0} · pick one to use in your terminal"
+msgstr "{0} profile · chọn để dùng trong terminal"
+
+msgid "＋ Add profile"
+msgstr "＋ Thêm profile"
+
+msgid "No profile found in ~/.aws/config"
+msgstr "Không tìm thấy profile trong ~/.aws/config"
+
+msgid "Log in"
+msgstr "Đăng nhập"
+
+msgid "✓ In use"
+msgstr "✓ Đang dùng"
+
+msgid "Use"
+msgstr "Dùng"
+
+msgid "Rename"
+msgstr "Đổi tên"
+
+msgid "Delete"
+msgstr "Xoá"
+
+msgid "To use the selected profile in new terminals, add this line to ~/.zshrc"
+msgstr "Dùng profile đang chọn trong terminal mới: thêm dòng này vào ~/.zshrc"
+
+msgid "Copy"
+msgstr "Copy"
+
+msgid "Add AWS profile"
+msgstr "Thêm AWS profile"
+
+msgid "Type"
+msgstr "Loại"
+
+msgid "Profile name"
+msgstr "Tên profile"
+
+msgid "e.g. my-dev"
+msgstr "vd: stock-dev"
+
+msgid "Account ID (12 digits)"
+msgstr "Account ID (12 số)"
+
+msgid "Role name"
+msgstr "Tên role"
+
+msgid "e.g. AdministratorAccess"
+msgstr "vd: AdministratorAccess"
+
+msgid "Default region (optional)"
+msgstr "Region mặc định (tuỳ chọn)"
+
+msgid "empty = not set"
+msgstr "để trống = không đặt"
+
+msgid "Secret access key (written to ~/.aws/credentials, mode 0600)"
+msgstr "Secret access key (ghi vào ~/.aws/credentials, quyền 0600)"
+
+msgid "Cancel"
+msgstr "Huỷ"
+
+msgid "Add"
+msgstr "Thêm"
+
+msgid "New name"
+msgstr "Tên mới"
+
+msgid "Delete profile {0}?"
+msgstr "Xoá profile {0}?"
+
+msgid "Rename profile {0}"
+msgstr "Đổi tên profile {0}"
+
+msgid "Read-only · token stored in the Keychain"
+msgstr "Chỉ đọc · token lưu trong Keychain"
+
+msgid "Loading…"
+msgstr "Đang tải…"
+
+msgid "Connect with a read-only API token"
+msgstr "Kết nối bằng API token chỉ đọc"
+
+msgid "Open the token page"
+msgstr "Mở trang tạo token"
+
+msgid "Paste the API token here"
+msgstr "Dán API token vào đây"
+
+msgid "Save token"
+msgstr "Lưu token"
+
+msgid "Remove token"
+msgstr "Xoá token"
+
+msgid "None"
+msgstr "Không có"
+
+msgid "Close"
+msgstr "Đóng"
+
+msgid "Create a Custom Token with these Read permissions:\n• Account: Account Settings, Workers Scripts, Cloudflare Pages, D1, Workers R2 Storage, Workers KV Storage, Queues, Cloudflare Tunnel\n• Zone: Zone, DNS\nDo not use the Global API Key. Do not grant Edit."
+msgstr "Tạo Custom Token với các quyền Read:\n• Account: Account Settings, Workers Scripts, Cloudflare Pages, D1, Workers R2 Storage, Workers KV Storage, Queues, Cloudflare Tunnel\n• Zone: Zone, DNS\nKhông dùng Global API Key. Đừng cấp quyền Edit."
+
+msgid "Logged in"
+msgstr "Đã đăng nhập"
+
+msgid "Expired"
+msgstr "Hết hạn"
+
+msgid "Error"
+msgstr "Lỗi"
+
+msgid "Not checked"
+msgstr "Chưa kiểm tra"
+
+msgid "Refresh"
+msgstr "Làm mới"
+
+msgid "Contexts: {0} · set the default for kubectl"
+msgstr "{0} context · đặt mặc định cho kubectl"
+
+msgid "No context found in ~/.kube/config"
+msgstr "Không tìm thấy context trong ~/.kube/config"
+
+msgid "no AWS profile"
+msgstr "không dùng AWS profile"
+
+msgid "✓ Default"
+msgstr "✓ Mặc định"
+
+msgid "Set as default"
+msgstr "Đặt mặc định"
+
+msgid "Make a PROD context the default?"
+msgstr "Đặt context PROD làm mặc định?"
+
+msgid "{0}\n\nEvery new kubectl command will run against production."
+msgstr "{0}\n\nMọi lệnh kubectl mới sẽ chạy trên môi trường production."
+
+msgid "TOOLS"
+msgstr "CÔNG CỤ"
+
+msgid "Scanning…"
+msgstr "Đang quét…"
+
+msgid "Tunnels: {0} · kubectl or AWS SSM"
+msgstr "{0} tunnel · kubectl hoặc AWS SSM"
+
+msgid "＋ Add tunnel"
+msgstr "＋ Thêm tunnel"
+
+msgid "No tunnel yet. Click “＋ Add tunnel” to create one."
+msgstr "Chưa có tunnel nào. Bấm “＋ Thêm tunnel” để tạo."
+
+msgid "Running"
+msgstr "Đang chạy"
+
+msgid "Connecting"
+msgstr "Đang kết nối"
+
+msgid "Stopped"
+msgstr "Đã dừng"
+
+msgid "Stop"
+msgstr "Dừng"
+
+msgid "Start"
+msgstr "Bắt đầu"
+
+msgid "Edit"
+msgstr "Sửa"
+
+msgid "Add tunnel"
+msgstr "Thêm tunnel"
+
+msgid "Edit tunnel"
+msgstr "Sửa tunnel"
+
+msgid "Tunnel type"
+msgstr "Loại tunnel"
+
+msgid "Name"
+msgstr "Tên"
+
+msgid "e.g. postgres dev"
+msgstr "vd: postgres dev"
+
+msgid "Kind"
+msgstr "Loại"
+
+msgid "Pod (running)"
+msgstr "Pod (đang chạy)"
+
+msgid "No profile"
+msgstr "Chưa có profile"
+
+msgid "e.g. ap-northeast-1"
+msgstr "vd: ap-northeast-1"
+
+msgid "Bastion (running EC2)"
+msgstr "Bastion (EC2 đang chạy)"
+
+msgid "Target database (RDS)"
+msgstr "Database đích (RDS)"
+
+msgid "Local port (your machine)"
+msgstr "Cổng local (máy bạn)"
+
+msgid "Remote port"
+msgstr "Cổng đích"
+
+msgid "e.g. 15432"
+msgstr "vd: 15432"
+
+msgid "e.g. 5432"
+msgstr "vd: 5432"
+
+msgid "Save"
+msgstr "Lưu"
+
+msgid "Delete tunnel {0}?"
+msgstr "Xoá tunnel {0}?"
+
+msgid "The tunnel is stopped (if running) and removed from the list."
+msgstr "Tunnel sẽ bị dừng (nếu đang chạy) và xoá khỏi danh sách."

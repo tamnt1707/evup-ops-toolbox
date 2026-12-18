@@ -1,5 +1,6 @@
 //! Kubernetes: read kubeconfig and set current-context without touching the rest of the file.
 mod discover;
+use ops_core::tr;
 pub use discover::*;
 
 use ops_core::{atomic_write, Error, Result};
@@ -143,7 +144,7 @@ pub fn set_current_context(path: &Path, name: &str) -> Result<()> {
     let text = std::fs::read_to_string(path)?;
     let cfg = parse_kubeconfig(&text)?;
     if !cfg.contexts.iter().any(|c| c.name == name) {
-        return Err(Error::Command(format!("context không tồn tại: {name}")));
+        return Err(Error::Command(tr!("no such context: {name}", "context không tồn tại: {name}")));
     }
     let new_line = format!("current-context: {}", yaml_scalar(name));
     let mut out = String::with_capacity(text.len() + new_line.len() + 1);
@@ -167,10 +168,10 @@ pub fn set_current_context(path: &Path, name: &str) -> Result<()> {
     }
     // Safety net: the result must parse, have the right context and keep the context list intact.
     let after = parse_kubeconfig(&out)
-        .map_err(|e| Error::Parse(format!("không sửa an toàn được kubeconfig này (giữ nguyên file): {e}")))?;
+        .map_err(|e| Error::Parse(tr!("cannot edit this kubeconfig safely (file left unchanged): {e}", "không sửa an toàn được kubeconfig này (giữ nguyên file): {e}")))?;
     let names = |k: &KubeConfig| k.contexts.iter().map(|c| c.name.clone()).collect::<Vec<_>>();
     if after.current.as_deref() != Some(name) || names(&after) != names(&cfg) {
-        return Err(Error::Parse("không sửa an toàn được kubeconfig này (giữ nguyên file)".into()));
+        return Err(Error::Parse(tr!("cannot edit this kubeconfig safely (file left unchanged)", "không sửa an toàn được kubeconfig này (giữ nguyên file)")));
     }
     atomic_write(path, &out)
 }

@@ -1,5 +1,6 @@
 //! Rename and add profiles in ~/.aws/config and ~/.aws/credentials, with `.ops-bak` backups.
 //! Errors are Vietnamese strings shown directly to the user; they never contain secrets.
+use ops_core::tr;
 use crate::profile::parse_profiles;
 use crate::remove::{backup_path, header_inner, is_config_header_for, read_opt};
 use ops_core::atomic_write;
@@ -16,13 +17,13 @@ pub struct RenameReport {
 /// A valid profile name: letters, digits, '.', '_', '-', not starting with '-' or '.', and not "default".
 pub fn valid_profile_name(name: &str) -> Result<(), String> {
     if name.is_empty() || name.len() > 64 {
-        return Err("Tên profile phải dài 1–64 ký tự".into());
+        return Err(tr!("A profile name is 1–64 characters", "Tên profile phải dài 1–64 ký tự"));
     }
     if name == "default" {
-        return Err("Không dùng tên \"default\" ở đây".into());
+        return Err(tr!("The name \"default\" cannot be used here", "Không dùng tên \"default\" ở đây"));
     }
     if name.starts_with(['-', '.']) || !name.chars().all(|c| c.is_ascii_alphanumeric() || "._-".contains(c)) {
-        return Err("Tên profile chỉ gồm chữ, số, '.', '_', '-' và không bắt đầu bằng '-' hay '.'".into());
+        return Err(tr!("A profile name may only contain letters, digits, '.', '_', '-' and cannot start with '-' or '.'", "Tên profile chỉ gồm chữ, số, '.', '_', '-' và không bắt đầu bằng '-' hay '.'"));
     }
     Ok(())
 }
@@ -86,7 +87,7 @@ fn write_both(
     new_cfg: Option<&str>,
     new_cred: Option<&str>,
 ) -> Result<(), String> {
-    let io = |e: ops_core::Error| format!("không ghi được file: {e}");
+    let io = |e: ops_core::Error| tr!("could not write the file: {e}", "không ghi được file: {e}");
     if let Some(t) = old_cfg {
         atomic_write(&backup_path(config_path), t).map_err(io)?;
     }
@@ -103,7 +104,7 @@ fn write_both(
 }
 
 fn read2(config_path: &Path, credentials_path: &Path) -> Result<(Option<String>, Option<String>), String> {
-    let r = |p: &Path| read_opt(p).map_err(|e| format!("không đọc được {}: {e}", p.display()));
+    let r = |p: &Path| read_opt(p).map_err(|e| tr!("could not read {}: {e}", "không đọc được {}: {e}", p.display()));
     Ok((r(config_path)?, r(credentials_path)?))
 }
 
@@ -113,16 +114,16 @@ fn names_of(cfg: &Option<String>, cred: &Option<String>) -> Vec<String> {
 
 pub fn rename_profile(config_path: &Path, credentials_path: &Path, old: &str, new: &str) -> Result<RenameReport, String> {
     if old == "default" {
-        return Err("Không đổi tên profile \"default\"".into());
+        return Err(tr!("The \"default\" profile cannot be renamed", "Không đổi tên profile \"default\""));
     }
     valid_profile_name(new)?;
     let (cfg, cred) = read2(config_path, credentials_path)?;
     let names = names_of(&cfg, &cred);
     if !names.iter().any(|n| n == old) {
-        return Err(format!("Không tìm thấy profile \"{old}\""));
+        return Err(tr!("Profile \"{old}\" not found", "Không tìm thấy profile \"{old}\""));
     }
     if names.iter().any(|n| n == new) {
-        return Err(format!("Đã có profile tên \"{new}\""));
+        return Err(tr!("Profile \"{new}\" already exists", "Đã có profile tên \"{new}\""));
     }
     let updated_dependents = crate::dependents_in(cfg.as_deref().unwrap_or(""), old);
     let new_cfg = cfg.as_deref().map(|t| rename_in_config(t, old, new));
@@ -176,7 +177,7 @@ fn append_section(text: &str, block: &str) -> String {
 fn ensure_new(cfg: &Option<String>, cred: &Option<String>, name: &str) -> Result<(), String> {
     valid_profile_name(name)?;
     if names_of(cfg, cred).iter().any(|n| n == name) {
-        return Err(format!("Đã có profile tên \"{name}\""));
+        return Err(tr!("Profile \"{name}\" already exists", "Đã có profile tên \"{name}\""));
     }
     Ok(())
 }
@@ -184,19 +185,19 @@ fn ensure_new(cfg: &Option<String>, cred: &Option<String>, name: &str) -> Result
 pub fn add_sso_profile(config_path: &Path, credentials_path: &Path, s: &SsoSpec) -> Result<(), String> {
     let url = s.start_url.trim();
     if !(url.starts_with("https://") && url.len() > 8 && !url.contains(char::is_whitespace) && single_line_ok(url)) {
-        return Err("SSO start URL phải bắt đầu bằng https:// và không có khoảng trắng".into());
+        return Err(tr!("The SSO start URL must start with https:// and contain no spaces", "SSO start URL phải bắt đầu bằng https:// và không có khoảng trắng"));
     }
     if !region_ok(s.sso_region) {
-        return Err("SSO region không hợp lệ (vd ap-northeast-1)".into());
+        return Err(tr!("Invalid SSO region (e.g. ap-northeast-1)", "SSO region không hợp lệ (vd ap-northeast-1)"));
     }
     if s.account_id.len() != 12 || !s.account_id.chars().all(|c| c.is_ascii_digit()) {
-        return Err("Account ID gồm đúng 12 chữ số".into());
+        return Err(tr!("The account ID is exactly 12 digits", "Account ID gồm đúng 12 chữ số"));
     }
     if s.role_name.is_empty() || !s.role_name.chars().all(|c| c.is_ascii_alphanumeric() || "+=,.@_-".contains(c)) {
-        return Err("Tên role không hợp lệ".into());
+        return Err(tr!("Invalid role name", "Tên role không hợp lệ"));
     }
     if !s.region.is_empty() && !region_ok(s.region) {
-        return Err("Region mặc định không hợp lệ".into());
+        return Err(tr!("Invalid default region", "Region mặc định không hợp lệ"));
     }
     let (cfg, cred) = read2(config_path, credentials_path)?;
     ensure_new(&cfg, &cred, s.name)?;
@@ -221,13 +222,13 @@ pub fn add_static_profile(
 ) -> Result<(), String> {
     let (key_id, secret) = (key_id.trim(), secret.trim());
     if key_id.len() < 16 || key_id.len() > 128 || !key_id.chars().all(|c| c.is_ascii_uppercase() || c.is_ascii_digit()) {
-        return Err("Access key ID không hợp lệ (chữ hoa và số, dạng AKIA...)".into());
+        return Err(tr!("Invalid access key ID (capitals and digits, like AKIA...)", "Access key ID không hợp lệ (chữ hoa và số, dạng AKIA...)"));
     }
     if secret.len() < 20 || secret.len() > 128 || !secret.chars().all(|c| c.is_ascii_alphanumeric() || "/+=".contains(c)) {
-        return Err("Secret access key không hợp lệ".into());
+        return Err(tr!("Invalid secret access key", "Secret access key không hợp lệ"));
     }
     if !region.is_empty() && !region_ok(region) {
-        return Err("Region không hợp lệ".into());
+        return Err(tr!("Invalid region", "Region không hợp lệ"));
     }
     let (cfg, cred) = read2(config_path, credentials_path)?;
     ensure_new(&cfg, &cred, name)?;
@@ -306,9 +307,9 @@ mod tests {
     fn rename_rejects_bad_cases_without_touching_files() {
         let (_d, c, k) = setup(CFG, CRED);
         for (old, new, want) in [
-            ("nope", "x", "Không tìm thấy"),
-            ("stock-dev", "rolep", "Đã có profile"),
-            ("stock-dev", "bad name", "Tên profile"),
+            ("nope", "x", "not found"),
+            ("stock-dev", "rolep", "already exists"),
+            ("stock-dev", "bad name", "profile name"),
             ("default", "x", "default"),
         ] {
             let e = rename_profile(&c, &k, old, new).unwrap_err();
@@ -336,7 +337,7 @@ mod tests {
         assert!(!k.exists(), "SSO không tạo credentials");
         let p = profiles(&c, &k).into_iter().find(|p| p.name == "corp").unwrap();
         assert_eq!(p.kind, ProfileKind::Sso);
-        assert_eq!(add_sso_profile(&c, &k, &spec).unwrap_err(), "Đã có profile tên \"corp\"");
+        assert_eq!(add_sso_profile(&c, &k, &spec).unwrap_err(), "Profile \"corp\" already exists");
     }
 
     #[test]

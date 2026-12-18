@@ -70,7 +70,7 @@ export component Pill inherits Rectangle {
 
 export component StatusPill inherits Pill {
     in property <int> status;
-    text: status == 1 ? "Đã đăng nhập" : (status == 2 ? "Hết hạn" : (status == 3 ? "Lỗi" : "Chưa kiểm tra"));
+    text: status == 1 ? @tr("Logged in") : (status == 2 ? @tr("Expired") : (status == 3 ? @tr("Error") : @tr("Not checked")));
     tint: status == 1 ? Theme.ok : (status == 2 ? Theme.warn : (status == 3 ? Theme.bad : Theme.muted));
 }
 
@@ -97,7 +97,7 @@ export component PageHeader inherits HorizontalLayout {
     Rectangle { horizontal-stretch: 1; }
     VerticalLayout {
         alignment: start;
-        Btn { text: "Làm mới"; clicked => { root.refresh(); } }
+        Btn { text: @tr("Refresh"); clicked => { root.refresh(); } }
     }
     if root.action-text != "": VerticalLayout {
         alignment: start;
@@ -137,7 +137,7 @@ export component Modal inherits Rectangle {
                 padding-top: 6px;
                 spacing: 8px;
                 alignment: end;
-                Btn { text: "Huỷ"; clicked => { root.cancel(); } }
+                Btn { text: @tr("Cancel"); clicked => { root.cancel(); } }
                 Btn { text: root.confirm-text; kind: root.danger ? 2 : 1; clicked => { root.confirm(); } }
             }
         }

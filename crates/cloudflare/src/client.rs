@@ -1,3 +1,4 @@
+use ops_core::tr;
 use serde_json::Value;
 use std::time::Duration;
 
@@ -96,10 +97,10 @@ fn row(kind: Kind, v: &Value) -> Row {
             let plan = v.get("plan").map(|p| text(p, "name")).unwrap_or_default();
             (text(v, "id"), text(v, "name"), [text(v, "status"), plan].join("  ·  "))
         }
-        Kind::Workers => (text(v, "id"), text(v, "id"), format!("sửa lần cuối {}", day(v, "modified_on"))),
+        Kind::Workers => (text(v, "id"), text(v, "id"), tr!("modified {}", "sửa lần cuối {}", day(v, "modified_on"))),
         Kind::Pages => (text(v, "name"), text(v, "name"), text(v, "subdomain")),
-        Kind::D1 => (text(v, "uuid"), text(v, "name"), format!("tạo {}", day(v, "created_at"))),
-        Kind::R2 => (text(v, "name"), text(v, "name"), format!("tạo {}", day(v, "creation_date"))),
+        Kind::D1 => (text(v, "uuid"), text(v, "name"), tr!("created {}", "tạo {}", day(v, "created_at"))),
+        Kind::R2 => (text(v, "name"), text(v, "name"), tr!("created {}", "tạo {}", day(v, "creation_date"))),
         Kind::Kv => (text(v, "id"), text(v, "title"), text(v, "id")),
         Kind::Queues => {
             let n = |k: &str| v.get(k).and_then(Value::as_u64).unwrap_or(0);
@@ -144,10 +145,10 @@ impl Client {
             .get(format!("{}{path}", self.base))
             .header("Authorization", format!("Bearer {}", self.token))
             .call()
-            .map_err(|e| (0, format!("không gọi được Cloudflare: {e}")))?;
+            .map_err(|e| (0, tr!("could not reach Cloudflare: {e}", "không gọi được Cloudflare: {e}")))?;
         let status = res.status().as_u16();
-        let body = res.body_mut().read_to_string().map_err(|e| (status, format!("không đọc được phản hồi: {e}")))?;
-        let v: Value = serde_json::from_str(&body).map_err(|_| (status, format!("Cloudflare trả HTTP {status}")))?;
+        let body = res.body_mut().read_to_string().map_err(|e| (status, tr!("could not read the response: {e}", "không đọc được phản hồi: {e}")))?;
+        let v: Value = serde_json::from_str(&body).map_err(|_| (status, tr!("Cloudflare returned HTTP {status}", "Cloudflare trả HTTP {status}")))?;
         if (200..300).contains(&status) && v.get("success").and_then(Value::as_bool) == Some(true) {
             return Ok(v);
         }
@@ -193,7 +194,7 @@ impl Client {
 
     pub fn accounts(&self) -> Result<Vec<Account>, String> {
         let items = self.list("/accounts", Some(50)).map_err(|(status, m)| match status {
-            400 | 401 | 403 => format!("Token không hợp lệ, đã hết hạn hoặc thiếu quyền ({m})"),
+            400 | 401 | 403 => tr!("Invalid, expired or under-privileged token ({m})", "Token không hợp lệ, đã hết hạn hoặc thiếu quyền ({m})"),
             _ => m,
         })?;
         Ok(items.iter().map(|v| Account { id: text(v, "id"), name: text(v, "name") }).collect())
@@ -204,7 +205,7 @@ impl Client {
             check_id(account)?;
             let (path, per_page) = kind.path(account);
             let items = self.list(&path, per_page).map_err(|(status, m)| match status {
-                401 | 403 => format!("Token thiếu quyền {}", kind.permission()),
+                401 | 403 => tr!("The token lacks the permission {}", "Token thiếu quyền {}", kind.permission()),
                 _ => m,
             })?;
             let mut rows: Vec<Row> = items.iter().map(|v| row(kind, v)).collect();
@@ -218,7 +219,7 @@ impl Client {
     pub fn dns_records(&self, zone: &str) -> Result<Vec<Row>, String> {
         check_id(zone)?;
         let items = self.list(&format!("/zones/{zone}/dns_records"), Some(100)).map_err(|(status, m)| match status {
-            401 | 403 => "Token thiếu quyền Zone → DNS → Read".to_string(),
+            401 | 403 => tr!("The token lacks the permission Zone → DNS → Read", "Token thiếu quyền Zone → DNS → Read"),
             _ => m,
         })?;
         Ok(items
@@ -239,7 +240,7 @@ fn check_id(id: &str) -> Result<(), String> {
     if !id.is_empty() && id.chars().all(|c| c.is_ascii_alphanumeric() || c == '-') {
         Ok(())
     } else {
-        Err("ID không hợp lệ".into())
+        Err(tr!("invalid ID", "ID không hợp lệ"))
     }
 }
 
@@ -293,7 +294,7 @@ mod tests {
         assert_eq!(c.accounts().unwrap(), [Account { id: "acc1".into(), name: "Me".into() }]);
         let rows = c.section("acc1", Kind::Workers).rows.unwrap();
         assert_eq!(rows.iter().map(|r| r.title.as_str()).collect::<Vec<_>>(), ["a-worker", "b-worker"]);
-        assert_eq!(rows[1].detail, "sửa lần cuối 2026-12-04");
+        assert_eq!(rows[1].detail, "modified 2026-12-04");
         let log = seen.lock().unwrap();
         assert!(log.iter().all(|l| l.starts_with("GET ") && l.to_lowercase().ends_with("authorization: bearer tok_123")), "{log:?}");
     }
@@ -332,7 +333,7 @@ mod tests {
         let e = c.section("a", Kind::D1).rows.unwrap_err();
         assert!(e.contains("Account → D1 → Read"), "{e}");
         let e2 = c.accounts().unwrap_err();
-        assert!(e2.contains("Token không hợp lệ"), "{e2}");
+        assert!(e2.contains("Invalid, expired"), "{e2}");
         let e3 = c.section("a", Kind::Workers).rows.unwrap_err();
         assert!(e3.contains("500"), "{e3}");
         assert!(![e, e2, e3].iter().any(|m| m.contains("secret_token_value")));

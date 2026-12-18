@@ -29,15 +29,15 @@ export component AwsScreen inherits Rectangle {
         spacing: 14px;
         PageHeader {
             title: "AWS profile";
-            subtitle: root.profiles.length + " profile · chọn để dùng trong terminal";
-            action-text: "＋ Thêm profile";
+            subtitle: @tr("Profiles: {0} · pick one to use in your terminal", root.profiles.length);
+            action-text: @tr("＋ Add profile");
             action => { ProfileForm.new-profile(); }
             refresh => { root.refresh(); }
         }
         if root.profiles.length == 0: Rectangle {
             vertical-stretch: 1;
             Text {
-                text: "Không tìm thấy profile trong ~/.aws/config";
+                text: @tr("No profile found in ~/.aws/config");
                 color: Theme.muted; font-size: 13px;
                 horizontal-alignment: center; vertical-alignment: center;
             }
@@ -65,16 +65,16 @@ export component AwsScreen inherits Rectangle {
                         VerticalLayout { alignment: center; StatusPill { status: p.status; } }
                         if p.can-login && p.status != 1: VerticalLayout {
                             alignment: center;
-                            Btn { text: "Đăng nhập"; kind: 0; clicked => { root.login(p.name); } }
+                            Btn { text: @tr("Log in"); kind: 0; clicked => { root.login(p.name); } }
                         }
                         VerticalLayout { alignment: center; IconBtn { glyph: "↻"; clicked => { root.check(p.name); } } }
                         VerticalLayout {
                             alignment: center;
-                            if p.selected: Pill { text: "✓ Đang dùng"; tint: Theme.accent; height: 26px; border-radius: 6px; }
-                            if !p.selected: Btn { text: "Dùng"; kind: 1; clicked => { root.use-profile(p.name); } }
+                            if p.selected: Pill { text: @tr("✓ In use"); tint: Theme.accent; height: 26px; border-radius: 6px; }
+                            if !p.selected: Btn { text: @tr("Use"); kind: 1; clicked => { root.use-profile(p.name); } }
                         }
-                        VerticalLayout { alignment: center; Btn { text: "Đổi tên"; clicked => { ProfileForm.request-rename(p.name); } } }
-                        VerticalLayout { alignment: center; Btn { text: "Xoá"; kind: 3; clicked => { root.request-delete(p.name); } } }
+                        VerticalLayout { alignment: center; Btn { text: @tr("Rename"); clicked => { ProfileForm.request-rename(p.name); } } }
+                        VerticalLayout { alignment: center; Btn { text: @tr("Delete"); kind: 3; clicked => { root.request-delete(p.name); } } }
                     }
                 }
             }
@@ -84,7 +84,7 @@ export component AwsScreen inherits Rectangle {
             VerticalLayout {
                 padding: 12px;
                 spacing: 6px;
-                Text { text: "Dùng profile đang chọn trong terminal mới: thêm dòng này vào ~/.zshrc"; font-size: 11px; color: Theme.muted; }
+                Text { text: @tr("To use the selected profile in new terminals, add this line to ~/.zshrc"); font-size: 11px; color: Theme.muted; }
                 HorizontalLayout {
                     spacing: 8px;
                     Rectangle {
@@ -98,16 +98,16 @@ export component AwsScreen inherits Rectangle {
                             vertical-alignment: center; overflow: elide; color: Theme.text-dim;
                         }
                     }
-                    Btn { text: "Copy"; clicked => { root.copy-hint(); } }
+                    Btn { text: @tr("Copy"); clicked => { root.copy-hint(); } }
                 }
             }
         }
     }
 
     if root.delete-name != "": Modal {
-        title: "Xoá profile " + root.delete-name + "?";
+        title: @tr("Delete profile {0}?", root.delete-name);
         body: root.delete-warning;
-        confirm-text: "Xoá";
+        confirm-text: @tr("Delete");
         danger: true;
         cancel => { root.delete-name = ""; }
         confirm => { root.delete-profile(root.delete-name); root.delete-name = ""; }
@@ -132,11 +132,11 @@ export component AwsScreen inherits Rectangle {
                 padding: 20px;
                 spacing: 10px;
                 alignment: start;
-                Text { text: "Thêm AWS profile"; font-size: 15px; font-weight: 700; color: Theme.text; }
+                Text { text: @tr("Add AWS profile"); font-size: 15px; font-weight: 700; color: Theme.text; }
                 HorizontalLayout {
                     spacing: 10px;
-                    FormField { label: "Loại"; ComboBox { model: ["SSO", "Access key"]; current-index <=> ProfileForm.type-index; } }
-                    FormField { label: "Tên profile"; LineEdit { text <=> ProfileForm.name; placeholder-text: "vd: stock-dev"; } }
+                    FormField { label: @tr("Type"); ComboBox { model: ["SSO", "Access key"]; current-index <=> ProfileForm.type-index; } }
+                    FormField { label: @tr("Profile name"); LineEdit { text <=> ProfileForm.name; placeholder-text: @tr("e.g. my-dev"); } }
                 }
                 if ProfileForm.type-index == 0: VerticalLayout {
                     spacing: 10px;
@@ -144,27 +144,27 @@ export component AwsScreen inherits Rectangle {
                     HorizontalLayout {
                         spacing: 10px;
                         FormField { label: "SSO region"; LineEdit { text <=> ProfileForm.sso-region; placeholder-text: "ap-northeast-1"; } }
-                        FormField { label: "Account ID (12 số)"; LineEdit { text <=> ProfileForm.account-id; input-type: InputType.number; placeholder-text: "123456789012"; } }
+                        FormField { label: @tr("Account ID (12 digits)"); LineEdit { text <=> ProfileForm.account-id; input-type: InputType.number; placeholder-text: "123456789012"; } }
                     }
                     HorizontalLayout {
                         spacing: 10px;
-                        FormField { label: "Tên role"; LineEdit { text <=> ProfileForm.role-name; placeholder-text: "vd: AdministratorAccess"; } }
-                        FormField { label: "Region mặc định (tuỳ chọn)"; LineEdit { text <=> ProfileForm.region; placeholder-text: "để trống = không đặt"; } }
+                        FormField { label: @tr("Role name"); LineEdit { text <=> ProfileForm.role-name; placeholder-text: @tr("e.g. AdministratorAccess"); } }
+                        FormField { label: @tr("Default region (optional)"); LineEdit { text <=> ProfileForm.region; placeholder-text: @tr("empty = not set"); } }
                     }
                 }
                 if ProfileForm.type-index == 1: VerticalLayout {
                     spacing: 10px;
                     FormField { label: "Access key ID"; LineEdit { text <=> ProfileForm.key-id; placeholder-text: "AKIA..."; } }
-                    FormField { label: "Secret access key (ghi vào ~/.aws/credentials, quyền 0600)"; LineEdit { text <=> ProfileForm.secret; input-type: InputType.password; } }
-                    FormField { label: "Region mặc định (tuỳ chọn)"; LineEdit { text <=> ProfileForm.region; placeholder-text: "để trống = không đặt"; } }
+                    FormField { label: @tr("Secret access key (written to ~/.aws/credentials, mode 0600)"); LineEdit { text <=> ProfileForm.secret; input-type: InputType.password; } }
+                    FormField { label: @tr("Default region (optional)"); LineEdit { text <=> ProfileForm.region; placeholder-text: @tr("empty = not set"); } }
                 }
                 if ProfileForm.error != "": Text { text: ProfileForm.error; color: Theme.bad; font-size: 12px; wrap: word-wrap; }
                 HorizontalLayout {
                     padding-top: 6px;
                     spacing: 8px;
                     alignment: end;
-                    Btn { text: "Huỷ"; clicked => { ProfileForm.cancel-add(); } }
-                    Btn { text: "Thêm"; kind: 1; clicked => { ProfileForm.save-add(); } }
+                    Btn { text: @tr("Cancel"); clicked => { ProfileForm.cancel-add(); } }
+                    Btn { text: @tr("Add"); kind: 1; clicked => { ProfileForm.save-add(); } }
                 }
             }
         }
@@ -189,16 +189,16 @@ export component AwsScreen inherits Rectangle {
                 padding: 20px;
                 spacing: 10px;
                 alignment: start;
-                Text { text: "Đổi tên profile " + ProfileForm.rename-old; font-size: 15px; font-weight: 700; color: Theme.text; wrap: word-wrap; }
-                FormField { label: "Tên mới"; LineEdit { text <=> ProfileForm.rename-new; accepted => { ProfileForm.confirm-rename(); } } }
+                Text { text: @tr("Rename profile {0}", ProfileForm.rename-old); font-size: 15px; font-weight: 700; color: Theme.text; wrap: word-wrap; }
+                FormField { label: @tr("New name"); LineEdit { text <=> ProfileForm.rename-new; accepted => { ProfileForm.confirm-rename(); } } }
                 Text { text: ProfileForm.rename-warning; font-size: 12px; color: Theme.text-dim; wrap: word-wrap; }
                 if ProfileForm.rename-error != "": Text { text: ProfileForm.rename-error; color: Theme.bad; font-size: 12px; wrap: word-wrap; }
                 HorizontalLayout {
                     padding-top: 6px;
                     spacing: 8px;
                     alignment: end;
-                    Btn { text: "Huỷ"; clicked => { ProfileForm.rename-old = ""; } }
-                    Btn { text: "Đổi tên"; kind: 1; clicked => { ProfileForm.confirm-rename(); } }
+                    Btn { text: @tr("Cancel"); clicked => { ProfileForm.rename-old = ""; } }
+                    Btn { text: @tr("Rename"); kind: 1; clicked => { ProfileForm.confirm-rename(); } }
                 }
             }
         }

@@ -1,4 +1,5 @@
 //! Read-only namespace / service / pod scans used to pick tunnel targets.
+use ops_core::tr;
 use ops_core::{run_cmd, Error, Result};
 use serde::Deserialize;
 use std::time::Duration;
@@ -67,7 +68,7 @@ fn name_ok(s: &str) -> bool {
 fn run(bin: &str, context: Option<&str>, args: &[&str]) -> Result<String> {
     if let Some(c) = context {
         if c.is_empty() || c.starts_with('-') {
-            return Err(Error::Command("context không hợp lệ".into()));
+            return Err(Error::Command(tr!("invalid context", "context không hợp lệ")));
         }
     }
     let mut full: Vec<&str> = vec!["--request-timeout=15s"];
@@ -99,7 +100,7 @@ pub fn best_error(stderr: &str) -> String {
         .find(|l| !is_klog(l) && key.iter().any(|k| l.to_lowercase().contains(k)))
         .or_else(|| lines.iter().rev().find(|l| !is_klog(l)))
         .or_else(|| lines.first());
-    let msg = pick.map(|l| l.to_string()).unwrap_or_else(|| "kubectl lỗi".into());
+    let msg = pick.map(|l| l.to_string()).unwrap_or_else(|| tr!("kubectl failed", "kubectl lỗi"));
     msg.chars().take(300).collect()
 }
 
@@ -116,7 +117,7 @@ pub fn list_namespaces_with(bin: &str, context: Option<&str>) -> Result<Vec<Stri
 
 pub fn list_services_with(bin: &str, context: Option<&str>, ns: &str) -> Result<Vec<Resource>> {
     if !name_ok(ns) {
-        return Err(Error::Command("namespace không hợp lệ".into()));
+        return Err(Error::Command(tr!("invalid namespace", "namespace không hợp lệ")));
     }
     let l = parse_list(&run(bin, context, &["-n", ns, "get", "services", "-o", "json"])?)?;
     let mut v: Vec<Resource> = l
@@ -134,7 +135,7 @@ pub fn list_services_with(bin: &str, context: Option<&str>, ns: &str) -> Result<
 /// Running pods only.
 pub fn list_pods_with(bin: &str, context: Option<&str>, ns: &str) -> Result<Vec<Resource>> {
     if !name_ok(ns) {
-        return Err(Error::Command("namespace không hợp lệ".into()));
+        return Err(Error::Command(tr!("invalid namespace", "namespace không hợp lệ")));
     }
     let l = parse_list(&run(bin, context, &["-n", ns, "get", "pods", "-o", "json"])?)?;
     let mut v: Vec<Resource> = l
@@ -205,7 +206,7 @@ esac"#,
         let e = "E1217 14:52:49.554526   17617 memcache.go:381] \"Couldn't get current server API group list\" err=<\n\tgetting credentials: exec: executable aws failed\n>\nUnable to connect to the server: getting credentials: SSO token expired\n";
         assert_eq!(best_error(e), "Unable to connect to the server: getting credentials: SSO token expired");
         assert_eq!(best_error("E1217 x\n"), "E1217 x");
-        assert_eq!(best_error(""), "kubectl lỗi");
+        assert_eq!(best_error(""), "kubectl failed");
     }
 
     #[test]

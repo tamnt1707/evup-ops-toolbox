@@ -1,4 +1,6 @@
 import { Theme } from "theme.slint";
+import { AppLang } from "app_lang.slint";
+import { Btn } from "components.slint";
 
 component Item inherits Rectangle {
     in property <string> label;
@@ -32,7 +34,6 @@ export component Sidebar inherits Rectangle {
     VerticalLayout {
         padding: 14px;
         spacing: 4px;
-        alignment: start;
         HorizontalLayout {
             spacing: 8px;
             padding-bottom: 14px;
@@ -42,11 +43,18 @@ export component Sidebar inherits Rectangle {
             }
             Text { text: "Ops Toolbox"; font-weight: 700; font-size: 13px; vertical-alignment: center; color: Theme.text; }
         }
-        Text { text: "CÔNG CỤ"; font-size: 10px; font-weight: 700; color: Theme.muted; }
+        Text { text: @tr("TOOLS"); font-size: 10px; font-weight: 700; color: Theme.muted; }
         // New entry = one Item line here + one screen in app.slint.
         Item { label: "AWS"; active: root.page == 0; clicked => { root.page = 0; } }
         Item { label: "Kubernetes"; active: root.page == 1; clicked => { root.page = 1; } }
         Item { label: "Tunnel"; active: root.page == 2; clicked => { root.page = 2; } }
         Item { label: "Cloudflare"; active: root.page == 3; clicked => { root.page = 3; } }
+        Rectangle { vertical-stretch: 1; }
+        HorizontalLayout {
+            spacing: 6px;
+            alignment: start;
+            Btn { text: "English"; kind: AppLang.code == "en" ? 1 : 0; clicked => { AppLang.choose("en"); } }
+            Btn { text: "Tiếng Việt"; kind: AppLang.code == "vi" ? 1 : 0; clicked => { AppLang.choose("vi"); } }
+        }
     }
 }

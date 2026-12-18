@@ -2,6 +2,7 @@
 pub mod cloud;
 pub mod controller;
 pub mod discover;
+pub mod lang;
 pub mod envfile;
 pub mod state;
 

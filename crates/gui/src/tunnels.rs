@@ -1,4 +1,5 @@
 //! Tunnel screen: connects `TunnelForm` (Slint global) to the Controller and the scan functions.
+use ops_core::tr;
 use crate::{short_name, AppWindow, TunnelForm, TunnelRow};
 use ops_app::{discover, AppState, Controller};
 use ops_tunnel::{Kind, Target, TunnelSpec, TunnelStatus};
@@ -32,7 +33,7 @@ fn autofill_name(g: &TunnelForm<'_>, name: &str) {
 fn summary(t: &TunnelSpec) -> String {
     match &t.target {
         Target::Kube { context, namespace, kind, resource } => {
-            let ctx = context.as_deref().map(short_name).unwrap_or_else(|| "context mặc định".into());
+            let ctx = context.as_deref().map(short_name).unwrap_or_else(|| tr!("default context", "context mặc định"));
             format!("{ctx}  ·  {namespace}  ·  {}/{resource}", kind.as_str())
         }
         Target::Ssm { profile, region, instance_id, instance_name, host } => {
@@ -68,7 +69,7 @@ pub fn push(ui: &AppWindow, s: &AppState) {
             }
         })
         .collect();
-    let mut ctx_opts: Vec<SharedString> = vec!["Context mặc định hiện tại".into()];
+    let mut ctx_opts: Vec<SharedString> = vec![tr!("Current default context", "Context mặc định hiện tại").into()];
     ctx_opts.extend(s.contexts.iter().map(|c| SharedString::from(short_name(&c.name))));
     let profiles: Vec<SharedString> = s.profiles.iter().map(|(p, _)| SharedString::from(p.name.as_str())).collect();
     g.set_tunnels(ModelRc::new(VecModel::from(rows)));
@@ -88,13 +89,13 @@ fn form_profile_region(ui: &AppWindow, ctl: &Controller) -> Result<(String, Stri
         .profiles
         .get(g.get_profile_index().max(0) as usize)
         .map(|(p, _)| p.name.clone())
-        .ok_or("Chưa có AWS profile nào để chọn")?;
+        .ok_or_else(|| tr!("There is no AWS profile to choose", "Chưa có AWS profile nào để chọn"))?;
     let mut region = g.get_region().trim().to_string();
     if region.is_empty() {
         region = profile_region(&s, &profile);
     }
     if region.is_empty() {
-        return Err("Hãy nhập region (vd ap-northeast-1)".into());
+        return Err(tr!("Enter a region (e.g. ap-northeast-1)", "Hãy nhập region (vd ap-northeast-1)"));
     }
     Ok((profile, region))
 }
@@ -111,7 +112,14 @@ const NS: usize = 0;
 const RES: usize = 1;
 const INST: usize = 2;
 const DB: usize = 3;
-const PLACEHOLDER: [&str; 4] = ["— Chọn namespace —", "— Chọn service / pod —", "— Chọn bastion —", "— Chọn database —"];
+fn placeholder(k: usize) -> String {
+    match k {
+        NS => tr!("— Choose a namespace —", "— Chọn namespace —"),
+        RES => tr!("— Choose a service / pod —", "— Chọn service / pod —"),
+        INST => tr!("— Choose a bastion —", "— Chọn bastion —"),
+        _ => tr!("— Choose a database —", "— Chọn database —"),
+    }
+}
 
 #[derive(Default)]
 struct Lists {
@@ -127,7 +135,7 @@ thread_local! {
 
 fn ports_text(ports: &[u16]) -> String {
     if ports.is_empty() {
-        "không khai báo port".into()
+        tr!("no declared port", "không khai báo port")
     } else {
         format!("port {}", ports.iter().map(u16::to_string).collect::<Vec<_>>().join(", "))
     }
@@ -159,7 +167,7 @@ fn set_current(g: &TunnelForm<'_>, k: usize, v: &str) {
 
 /// Set model, selected index and note of list k. Item 0 is always the "choose ..." placeholder.
 fn show(g: &TunnelForm<'_>, k: usize, labels: &[String], index: i32, note: &str) {
-    let mut v: Vec<SharedString> = vec![PLACEHOLDER[k].into()];
+    let mut v: Vec<SharedString> = vec![placeholder(k).into()];
     v.extend(labels.iter().map(|l| SharedString::from(l.as_str())));
     let model = ModelRc::new(VecModel::from(v));
     let note = SharedString::from(note);
@@ -198,7 +206,7 @@ fn load(ui: &AppWindow, ctl: &Controller, k: usize) {
         RES => {
             let ns = current(&g, NS);
             if ns.is_empty() {
-                clear_list(ui, RES, "Hãy chọn namespace trước");
+                clear_list(ui, RES, &tr!("Choose a namespace first", "Hãy chọn namespace trước"));
                 return;
             }
             let (ctx, kind) = (form_context(ui, ctl), kind_of(&g));
@@ -251,7 +259,7 @@ fn load(ui: &AppWindow, ctl: &Controller, k: usize) {
         l.gen[k] += 1;
         l.gen[k]
     });
-    show(&g, k, &[], 0, "Đang quét…");
+    show(&g, k, &[], 0, &tr!("Scanning…", "Đang quét…"));
     let (weak, ctl) = (ui.as_weak(), ctl.clone());
     std::thread::spawn(move || {
         let out = job();
@@ -289,14 +297,14 @@ fn fill(ui: &AppWindow, ctl: &Controller, k: usize, found: Vec<(Choice, String)>
     if idx.is_none() && !want.is_empty() {
         // The saved value is no longer in the scan: still show it so the user can see and change it.
         choices.insert(0, Choice { value: want.clone(), name: want.clone(), port: None });
-        labels.insert(0, format!("{want}  (không còn trong kết quả quét)"));
+        labels.insert(0, tr!("{want}  (not in the scan results)", "{want}  (không còn trong kết quả quét)"));
         idx = Some(0);
     }
     if idx.is_none() && k == NS {
         idx = choices.iter().position(|c| c.value == "default");
     }
-    let note = if choices.is_empty() { "Không tìm thấy gì" } else { "" };
-    show(&g, k, &labels, idx.map_or(0, |i| i as i32 + 1), note);
+    let note = if choices.is_empty() { tr!("Nothing found", "Không tìm thấy gì") } else { String::new() };
+    show(&g, k, &labels, idx.map_or(0, |i| i as i32 + 1), &note);
     LISTS.with(|l| l.borrow_mut().items[k] = choices);
     match idx {
         Some(i) => apply(ui, ctl, k, i, false),
@@ -418,7 +426,7 @@ fn open_edit(ui: &AppWindow, ctl: &Controller, id: &str) {
             g.set_type_index(1);
             match s.profiles.iter().position(|(p, _)| &p.name == profile) {
                 Some(i) => g.set_profile_index(i as i32),
-                None => g.set_error(format!("Profile \"{profile}\" không còn trong ~/.aws, hãy chọn lại").into()),
+                None => g.set_error(tr!("Profile \"{profile}\" is no longer in ~/.aws, choose again", "Profile \"{profile}\" không còn trong ~/.aws, hãy chọn lại").into()),
             }
             g.set_region(region.clone().into());
             g.set_instance(instance_id.clone().into());
@@ -439,15 +447,15 @@ fn save(ui: &AppWindow, ctl: &Controller) {
         _ => {}
     }
     let result = (|| {
-        let local_port = ops_tunnel::parse_port(&local, "Cổng local")?;
-        let remote_port = ops_tunnel::parse_port(&remote, "Cổng đích")?;
+        let local_port = ops_tunnel::parse_port(&local, &tr!("Local port", "Cổng local"))?;
+        let remote_port = ops_tunnel::parse_port(&remote, &tr!("Remote port", "Cổng đích"))?;
         let target = if g.get_type_index() == 1 {
             let (profile, region) = form_profile_region(ui, ctl)?;
             if g.get_instance().trim().is_empty() {
-                return Err("Hãy chọn bastion (EC2)".into());
+                return Err(tr!("Choose a bastion (EC2)", "Hãy chọn bastion (EC2)"));
             }
             if g.get_host().trim().is_empty() {
-                return Err("Hãy chọn database đích (RDS)".into());
+                return Err(tr!("Choose the target database (RDS)", "Hãy chọn database đích (RDS)"));
             }
             Target::Ssm {
                 profile,
@@ -458,10 +466,10 @@ fn save(ui: &AppWindow, ctl: &Controller) {
             }
         } else {
             if g.get_ns().trim().is_empty() {
-                return Err("Hãy chọn namespace".into());
+                return Err(tr!("Choose a namespace", "Hãy chọn namespace"));
             }
             if g.get_resource().trim().is_empty() {
-                return Err("Hãy chọn service hoặc pod".into());
+                return Err(tr!("Choose a service or pod", "Hãy chọn service hoặc pod"));
             }
             Target::Kube {
                 context: form_context(ui, ctl),

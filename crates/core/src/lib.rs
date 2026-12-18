@@ -1,4 +1,6 @@
 //! Shared types: errors, external commands with timeouts, atomic file writes.
+pub mod i18n;
+
 use std::path::Path;
 use std::time::Duration;
 

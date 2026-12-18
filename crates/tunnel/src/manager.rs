@@ -1,3 +1,4 @@
+use ops_core::tr;
 use crate::spec::{build_command, port_in_use, Program, TunnelSpec, SPAWN_LOCK};
 use std::collections::HashMap;
 use std::io::{BufRead, BufReader};
@@ -75,14 +76,14 @@ impl TunnelManager {
             return Ok(());
         }
         if port_in_use(spec.local_port) {
-            return Err(format!("Cổng {} đang bận, hãy đổi cổng local", spec.local_port));
+            return Err(tr!("Port {} is in use, pick another local port", "Cổng {} đang bận, hãy đổi cổng local", spec.local_port));
         }
         let (program, args) = build_command(spec);
         let bin = match program {
             Program::Kubectl => &self.bins.kubectl,
             Program::Aws => {
                 if !std::path::Path::new(&self.bins.ssm_plugin).is_file() {
-                    return Err("Chưa cài session-manager-plugin. Cài bằng: brew install --cask session-manager-plugin".into());
+                    return Err(tr!("session-manager-plugin is missing. Install it with: brew install --cask session-manager-plugin", "Chưa cài session-manager-plugin. Cài bằng: brew install --cask session-manager-plugin"));
                 }
                 &self.bins.aws
             }
@@ -97,7 +98,7 @@ impl TunnelManager {
             .stdout(Stdio::piped())
             .stderr(Stdio::piped())
             .spawn()
-            .map_err(|e| format!("không chạy được {bin}: {e}"));
+            .map_err(|e| tr!("could not run {bin}: {e}", "không chạy được {bin}: {e}"));
         drop(spawn_guard);
         let mut child = child?;
         let stdout = child.stdout.take();
@@ -170,7 +171,7 @@ impl TunnelManager {
                         e.status = if e.stopping {
                             TunnelStatus::Stopped
                         } else if e.last_err.is_empty() {
-                            TunnelStatus::Failed(format!("kubectl thoát ({code})"))
+                            TunnelStatus::Failed(tr!("the process exited ({code})", "tiến trình đã thoát ({code})"))
                         } else {
                             TunnelStatus::Failed(e.last_err.clone())
                         };
@@ -349,7 +350,7 @@ mod tests {
         let port = free_port();
         let _l = crate::spec::bind_local(port).unwrap();
         let err = m.start(&with_id(kube_spec("t1", "db", port), "t1", port)).unwrap_err();
-        assert!(err.contains("đang bận") && err.contains(&port.to_string()));
+        assert!(err.contains("in use") && err.contains(&port.to_string()));
         std::thread::sleep(Duration::from_millis(200));
         assert!(!marker.exists());
     }

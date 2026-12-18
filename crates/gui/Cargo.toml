@@ -4,6 +4,7 @@ edition.workspace = true
 version.workspace = true
 
 [dependencies]
+ops-core = { path = "../core" }
 ops-cloudflare = { path = "../cloudflare" }
 ops-app = { version = "0.1.0", path = "../app" }
 ops-aws = { version = "0.1.0", path = "../aws" }

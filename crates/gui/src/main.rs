@@ -1,8 +1,10 @@
+use ops_core::tr;
 use ops_app::{AppState, Controller, Paths};
 use ops_aws::{LoginStatus, ProfileKind};
 use slint::{ComponentHandle, ModelRc, SharedString, VecModel};
 
 mod cloud;
+mod language;
 mod profiles;
 mod tunnels;
 use std::time::Duration;
@@ -15,7 +17,7 @@ static LAST_VERSION: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64
 fn status_code(s: Option<&LoginStatus>) -> (i32, String) {
     match s {
         Some(LoginStatus::LoggedIn { identity }) => (1, identity.rsplit(':').next().unwrap_or(identity).to_string()),
-        Some(LoginStatus::Expired) => (2, "hết hạn".into()),
+        Some(LoginStatus::Expired) => (2, tr!("expired", "hết hạn")),
         Some(LoginStatus::Error(e)) => (3, e.lines().next().unwrap_or("").trim_start_matches("aws: ").trim_start_matches("[ERROR]: ").chars().take(60).collect()),
         _ => (0, String::new()),
     }
@@ -27,7 +29,7 @@ fn kind_label(k: ProfileKind) -> &'static str {
         ProfileKind::Sso => "SSO",
         ProfileKind::LoginSession => "aws login",
         ProfileKind::Role => "role",
-        ProfileKind::Other => "khác",
+        ProfileKind::Other => if ops_core::i18n::is_vi() { "khác" } else { "other" },
     }
 }
 
@@ -136,6 +138,7 @@ fn main() -> Result<(), slint::PlatformError> {
 
     profiles::wire(&ui, &ctl);
     cloud::wire(&ui);
+    language::wire(&ui, &ctl, hint.clone());
     tunnels::wire(&ui, &ctl);
 
     // Initial load + 60s tick (only checks the selected profile if it is auto-checkable).

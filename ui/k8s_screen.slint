@@ -14,13 +14,13 @@ export component K8sScreen inherits Rectangle {
         spacing: 14px;
         PageHeader {
             title: "Kubernetes context";
-            subtitle: root.contexts.length + " context · đặt mặc định cho kubectl";
+            subtitle: @tr("Contexts: {0} · set the default for kubectl", root.contexts.length);
             refresh => { root.refresh(); }
         }
         if root.contexts.length == 0: Rectangle {
             vertical-stretch: 1;
             Text {
-                text: "Không tìm thấy context trong ~/.kube/config";
+                text: @tr("No context found in ~/.kube/config");
                 color: Theme.muted; font-size: 13px;
                 horizontal-alignment: center; vertical-alignment: center;
             }
@@ -49,7 +49,7 @@ export component K8sScreen inherits Rectangle {
                             HorizontalLayout {
                                 spacing: 6px;
                                 Text {
-                                    text: c.profile == "" ? "không dùng AWS profile" : "profile " + c.profile;
+                                    text: c.profile == "" ? @tr("no AWS profile") : "profile " + c.profile;
                                     font-size: 11px; color: Theme.muted; vertical-alignment: center; overflow: elide;
                                 }
                                 if c.profile != "": StatusPill { status: c.profile-status; height: 18px; }
@@ -58,9 +58,9 @@ export component K8sScreen inherits Rectangle {
                         }
                         VerticalLayout {
                             alignment: center;
-                            if c.current: Pill { text: "✓ Mặc định"; tint: Theme.accent; height: 26px; border-radius: 6px; }
+                            if c.current: Pill { text: @tr("✓ Default"); tint: Theme.accent; height: 26px; border-radius: 6px; }
                             if !c.current: Btn {
-                                text: "Đặt mặc định";
+                                text: @tr("Set as default");
                                 kind: c.is-prod ? 2 : 1;
                                 clicked => {
                                     if c.is-prod { root.confirm-name = c.name; } else { root.set-default(c.name); }
@@ -74,9 +74,9 @@ export component K8sScreen inherits Rectangle {
     }
 
     if root.confirm-name != "": Modal {
-        title: "Đặt context PROD làm mặc định?";
-        body: root.confirm-name + "\n\nMọi lệnh kubectl mới sẽ chạy trên môi trường production.";
-        confirm-text: "Đặt mặc định";
+        title: @tr("Make a PROD context the default?");
+        body: @tr("{0}\n\nEvery new kubectl command will run against production.", root.confirm-name);
+        confirm-text: @tr("Set as default");
         danger: true;
         cancel => { root.confirm-name = ""; }
         confirm => { root.set-default(root.confirm-name); root.confirm-name = ""; }

@@ -1,3 +1,4 @@
+use ops_core::tr;
 use crate::profile::{Profile, ProfileKind};
 use ops_core::{run_cmd, Result};
 use std::time::Duration;
@@ -82,13 +83,13 @@ pub fn run_login(profile: &Profile) -> Result<()> {
 
 pub fn run_login_with(aws_bin: &str, profile: &Profile) -> Result<()> {
     let cmd = login_command(profile)
-        .ok_or_else(|| ops_core::Error::Command("profile này không hỗ trợ đăng nhập từ app".into()))?;
+        .ok_or_else(|| ops_core::Error::Command(tr!("this profile cannot be logged in from the app", "profile này không hỗ trợ đăng nhập từ app")))?;
     let args: Vec<&str> = cmd[1..].iter().map(String::as_str).collect();
     let out = run_cmd(aws_bin, &args, Duration::from_secs(300))?;
     if out.status_ok {
         Ok(())
     } else {
-        Err(ops_core::Error::Command(out.stderr.lines().next().unwrap_or("đăng nhập thất bại").to_string()))
+        Err(ops_core::Error::Command(out.stderr.lines().next().map(str::to_string).unwrap_or_else(|| tr!("login failed", "đăng nhập thất bại"))))
     }
 }
 

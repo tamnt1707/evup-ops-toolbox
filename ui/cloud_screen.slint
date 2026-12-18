@@ -32,10 +32,10 @@ export component CloudScreen inherits Rectangle {
         spacing: 14px;
         PageHeader {
             title: "Cloudflare";
-            subtitle: "Chỉ đọc · token lưu trong Keychain";
+            subtitle: @tr("Read-only · token stored in the Keychain");
             refresh => { CloudForm.reload(); }
         }
-        if CloudForm.busy: Text { text: "Đang tải…"; color: Theme.muted; font-size: 12px; }
+        if CloudForm.busy: Text { text: @tr("Loading…"); color: Theme.muted; font-size: 12px; }
         if CloudForm.error != "": Text { text: CloudForm.error; color: Theme.bad; font-size: 12px; wrap: word-wrap; }
 
         if !CloudForm.connected: Card {
@@ -43,16 +43,16 @@ export component CloudScreen inherits Rectangle {
             VerticalLayout {
                 padding: 16px;
                 spacing: 10px;
-                Text { text: "Kết nối bằng API token chỉ đọc"; font-size: 14px; font-weight: 700; color: Theme.text; }
+                Text { text: @tr("Connect with a read-only API token"); font-size: 14px; font-weight: 700; color: Theme.text; }
                 Text {
-                    text: "Tạo Custom Token với các quyền Read:\n• Account: Account Settings, Workers Scripts, Cloudflare Pages, D1, Workers R2 Storage, Workers KV Storage, Queues, Cloudflare Tunnel\n• Zone: Zone, DNS\nKhông dùng Global API Key. Đừng cấp quyền Edit.";
+                    text: @tr("Create a Custom Token with these Read permissions:\n• Account: Account Settings, Workers Scripts, Cloudflare Pages, D1, Workers R2 Storage, Workers KV Storage, Queues, Cloudflare Tunnel\n• Zone: Zone, DNS\nDo not use the Global API Key. Do not grant Edit.");
                     font-size: 12px; color: Theme.text-dim; wrap: word-wrap;
                 }
-                HorizontalLayout { alignment: start; Btn { text: "Mở trang tạo token"; clicked => { CloudForm.open-token-page(); } } }
+                HorizontalLayout { alignment: start; Btn { text: @tr("Open the token page"); clicked => { CloudForm.open-token-page(); } } }
                 HorizontalLayout {
                     spacing: 8px;
-                    LineEdit { text <=> CloudForm.token; input-type: InputType.password; placeholder-text: "Dán API token vào đây"; horizontal-stretch: 1; }
-                    Btn { text: "Lưu token"; kind: 1; clicked => { CloudForm.save-token(); } }
+                    LineEdit { text <=> CloudForm.token; input-type: InputType.password; placeholder-text: @tr("Paste the API token here"); horizontal-stretch: 1; }
+                    Btn { text: @tr("Save token"); kind: 1; clicked => { CloudForm.save-token(); } }
                 }
             }
         }
@@ -68,7 +68,7 @@ export component CloudScreen inherits Rectangle {
             }
             if CloudForm.accounts.length == 1: Text { text: CloudForm.accounts[0]; font-size: 12px; color: Theme.text-dim; vertical-alignment: center; overflow: elide; horizontal-stretch: 1; }
             Rectangle { horizontal-stretch: 0; }
-            Btn { text: "Xoá token"; kind: 3; clicked => { CloudForm.forget-token(); } }
+            Btn { text: @tr("Remove token"); kind: 3; clicked => { CloudForm.forget-token(); } }
         }
         if CloudForm.connected: ScrollView {
             vertical-stretch: 1;
@@ -81,7 +81,7 @@ export component CloudScreen inherits Rectangle {
                         spacing: 2px;
                         Text { text: s.title; font-size: 13px; font-weight: 700; color: Theme.text; }
                         if s.error != "": Text { text: s.error; font-size: 11px; color: Theme.bad; wrap: word-wrap; }
-                        if s.error == "" && s.rows.length == 0: Text { text: "Không có"; font-size: 11px; color: Theme.muted; }
+                        if s.error == "" && s.rows.length == 0: Text { text: @tr("None"); font-size: 11px; color: Theme.muted; }
                         for r in s.rows: Line {
                             data: r;
                             clickable: s.zones;
@@ -112,9 +112,9 @@ export component CloudScreen inherits Rectangle {
                 spacing: 8px;
                 HorizontalLayout {
                     Text { text: "DNS · " + CloudForm.dns-title; font-size: 14px; font-weight: 700; color: Theme.text; vertical-alignment: center; overflow: elide; horizontal-stretch: 1; }
-                    Btn { text: "Đóng"; clicked => { CloudForm.dns-title = ""; } }
+                    Btn { text: @tr("Close"); clicked => { CloudForm.dns-title = ""; } }
                 }
-                if CloudForm.dns-busy: Text { text: "Đang tải…"; color: Theme.muted; font-size: 12px; }
+                if CloudForm.dns-busy: Text { text: @tr("Loading…"); color: Theme.muted; font-size: 12px; }
                 if CloudForm.dns-error != "": Text { text: CloudForm.dns-error; color: Theme.bad; font-size: 12px; wrap: word-wrap; }
                 ScrollView {
                     vertical-stretch: 1;

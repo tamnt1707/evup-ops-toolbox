@@ -1,3 +1,4 @@
+use ops_core::tr;
 use crate::{envfile, AppState, Paths};
 use ops_aws::{LoginStatus, Profile};
 use ops_tunnel::{Bins, Target, TunnelManager, TunnelSpec, TunnelStatus};
@@ -193,7 +194,7 @@ impl Controller {
     pub fn select_profile(&self, name: &str) {
         match envfile::write_env(&self.paths.env_file, name) {
             Ok(()) => self.mutate(|s| s.selected = Some(name.to_string())),
-            Err(e) => self.mutate(|s| s.error = Some(format!("không ghi được file env: {e}"))),
+            Err(e) => self.mutate(|s| s.error = Some(tr!("could not write the env file: {e}", "không ghi được file env: {e}"))),
         }
         self.check_profile(name);
     }
@@ -206,7 +207,7 @@ impl Controller {
         let this = self.clone();
         (self.spawner)(Box::new(move || {
             if let Err(e) = (this.login)(&p) {
-                this.mutate(|s| s.error = Some(format!("đăng nhập: {e}")));
+                this.mutate(|s| s.error = Some(tr!("login: {e}", "đăng nhập: {e}")));
             }
             this.check_profile(&p.name);
         }));
@@ -238,21 +239,22 @@ impl Controller {
     pub fn delete_warning(&self, name: &str) -> String {
         let s = self.snapshot();
         let cfg = std::fs::read_to_string(&self.paths.aws_config).unwrap_or_default();
-        let mut msg = format!(
+        let mut msg = tr!(
+            "Delete profile \"{name}\" from {} and {}, including its access keys. Backups: *.ops-bak in the same folder.",
             "Xoá profile \"{name}\" khỏi {} và {}, kể cả access key. Bản sao lưu: *.ops-bak cùng thư mục.",
             self.paths.aws_config.display(),
             self.paths.aws_credentials.display()
         );
         let deps = ops_aws::dependents_in(&cfg, name);
         if !deps.is_empty() {
-            msg.push_str(&format!(" Profile dùng nó làm source_profile (sẽ hỏng): {}.", deps.join(", ")));
+            msg.push_str(&tr!(" Profiles using it as source_profile (they will break): {}.", " Profile dùng nó làm source_profile (sẽ hỏng): {}.", deps.join(", ")));
         }
         let ctxs: Vec<&str> = s.contexts.iter().filter(|c| c.aws_profile.as_deref() == Some(name)).map(|c| c.name.as_str()).collect();
         if !ctxs.is_empty() {
-            msg.push_str(&format!(" Kube context đang dùng nó: {}.", ctxs.join(", ")));
+            msg.push_str(&tr!(" Kube contexts using it: {}.", " Kube context đang dùng nó: {}.", ctxs.join(", ")));
         }
         if s.selected.as_deref() == Some(name) {
-            msg.push_str(" Đây là profile đang chọn, file env cũng sẽ bị xoá.");
+            msg.push_str(&tr!(" This is the selected profile; the env file will be deleted too.", " Đây là profile đang chọn, file env cũng sẽ bị xoá."));
         }
         msg
     }
@@ -262,13 +264,13 @@ impl Controller {
             Ok(r) if r.config_changed || r.credentials_changed => {
                 if self.snapshot().selected.as_deref() == Some(name) {
                     if let Err(e) = envfile::clear_env(&self.paths.env_file) {
-                        self.mutate(|s| s.error = Some(format!("không xoá được file env: {e}")));
+                        self.mutate(|s| s.error = Some(tr!("could not delete the env file: {e}", "không xoá được file env: {e}")));
                     }
                 }
                 self.refresh_all();
             }
-            Ok(_) => self.mutate(|s| s.error = Some(format!("không tìm thấy profile {name}"))),
-            Err(e) => self.mutate(|s| s.error = Some(format!("xoá profile: {e}"))),
+            Ok(_) => self.mutate(|s| s.error = Some(tr!("profile {name} not found", "không tìm thấy profile {name}"))),
+            Err(e) => self.mutate(|s| s.error = Some(tr!("delete profile: {e}", "xoá profile: {e}"))),
         }
     }
 
@@ -276,14 +278,15 @@ impl Controller {
     pub fn rename_warning(&self, old: &str) -> String {
         let s = self.snapshot();
         let cfg = std::fs::read_to_string(&self.paths.aws_config).unwrap_or_default();
-        let mut msg = format!(
+        let mut msg = tr!(
+            "Renames the section in {} and {}. Backups: *.ops-bak in the same folder.",
             "Đổi tên section trong {} và {}. Bản sao lưu: *.ops-bak cùng thư mục.",
             self.paths.aws_config.display(),
             self.paths.aws_credentials.display()
         );
         let deps = ops_aws::dependents_in(&cfg, old);
         if !deps.is_empty() {
-            msg.push_str(&format!(" source_profile của các profile này sẽ được sửa theo: {}.", deps.join(", ")));
+            msg.push_str(&tr!(" source_profile will be updated in: {}.", " source_profile của các profile này sẽ được sửa theo: {}.", deps.join(", ")));
         }
         let tunnels: Vec<&str> = s
             .tunnels
@@ -292,14 +295,14 @@ impl Controller {
             .map(|(t, _)| t.name.as_str())
             .collect();
         if !tunnels.is_empty() {
-            msg.push_str(&format!(" Tunnel SSM dùng nó sẽ được cập nhật (và dừng nếu đang chạy): {}.", tunnels.join(", ")));
+            msg.push_str(&tr!(" SSM tunnels using it will be updated (and stopped if running): {}.", " Tunnel SSM dùng nó sẽ được cập nhật (và dừng nếu đang chạy): {}.", tunnels.join(", ")));
         }
         let ctxs: Vec<&str> = s.contexts.iter().filter(|c| c.aws_profile.as_deref() == Some(old)).map(|c| c.name.as_str()).collect();
         if !ctxs.is_empty() {
-            msg.push_str(&format!(" Kube context vẫn trỏ tới tên cũ trong ~/.kube/config và sẽ không đăng nhập được cho tới khi bạn sửa: {}.", ctxs.join(", ")));
+            msg.push_str(&tr!(" These kube contexts still use the old name in ~/.kube/config and cannot log in until you edit it: {}.", " Kube context vẫn trỏ tới tên cũ trong ~/.kube/config và sẽ không đăng nhập được cho tới khi bạn sửa: {}.", ctxs.join(", ")));
         }
         if s.selected.as_deref() == Some(old) {
-            msg.push_str(" Đây là profile đang chọn, file env sẽ ghi tên mới.");
+            msg.push_str(&tr!(" This is the selected profile; the env file will get the new name.", " Đây là profile đang chọn, file env sẽ ghi tên mới."));
         }
         msg
     }
@@ -312,7 +315,7 @@ impl Controller {
         if self.snapshot().selected.as_deref() == Some(old) {
             match envfile::write_env(&self.paths.env_file, new) {
                 Ok(()) => self.mutate(|s| s.selected = Some(new.to_string())),
-                Err(e) => result = Err(format!("đã đổi tên nhưng không ghi được file env: {e}")),
+                Err(e) => result = Err(tr!("renamed, but could not write the env file: {e}", "đã đổi tên nhưng không ghi được file env: {e}")),
             }
         }
         let mut specs = self.current_specs();
@@ -352,7 +355,7 @@ impl Controller {
     }
 
     fn persist_tunnels(&self, specs: &[TunnelSpec]) -> Result<(), String> {
-        ops_tunnel::save_specs(&self.paths.tunnels_file, specs).map_err(|e| format!("không lưu được tunnels.json: {e}"))
+        ops_tunnel::save_specs(&self.paths.tunnels_file, specs).map_err(|e| tr!("could not save tunnels.json: {e}", "không lưu được tunnels.json: {e}"))
     }
 
     fn current_specs(&self) -> Vec<TunnelSpec> {
@@ -416,7 +419,7 @@ impl Controller {
     pub fn set_default_context(&self, name: &str) {
         match ops_k8s::set_current_context(&self.paths.kubeconfig, name) {
             Ok(()) => self.mutate(|s| s.current_context = Some(name.to_string())),
-            Err(e) => self.mutate(|s| s.error = Some(format!("đặt context: {e}"))),
+            Err(e) => self.mutate(|s| s.error = Some(tr!("set context: {e}", "đặt context: {e}"))),
         }
     }
 
@@ -642,7 +645,7 @@ mod tests {
         f.c.refresh_all();
         f.c.select_profile("dev");
         let w = f.c.delete_warning("dev");
-        assert!(w.contains("rolep") && w.contains("access key") && w.contains("đang chọn"), "{w}");
+        assert!(w.contains("rolep") && w.contains("access key") && w.contains("selected profile"), "{w}");
         f.c.delete_profile("dev");
         let s = f.c.snapshot();
         assert!(s.profiles.iter().all(|(p, _)| p.name != "dev"));
@@ -745,7 +748,7 @@ mod tests {
         s2.local_port = busy;
         c.save_tunnel(s2).unwrap();
         c.start_tunnel(&id);
-        assert!(c.snapshot().error.unwrap().contains("đang bận"));
+        assert!(c.snapshot().error.unwrap().contains("in use"));
         assert_eq!(c.snapshot().tunnels[0].1, TunnelStatus::Stopped);
     }
 
@@ -785,7 +788,7 @@ mod tests {
         if let ops_tunnel::Target::Ssm { instance_id, .. } = &mut bad.target {
             *instance_id = "bastion".into();
         }
-        assert!(f.c.save_tunnel(bad).unwrap_err().contains("Instance"));
+        assert!(f.c.save_tunnel(bad).unwrap_err().contains("instance ID"));
         assert!(ops_tunnel::load_specs(&f.paths.tunnels_file).unwrap()[0].is_ssm());
     }
 
@@ -815,7 +818,7 @@ mod tests {
         assert!(matches!(&s.tunnels[0].0.target, ops_tunnel::Target::Ssm { profile, .. } if profile == "prod-main"));
         assert!(matches!(&ops_tunnel::load_specs(&f.paths.tunnels_file).unwrap()[0].target, ops_tunnel::Target::Ssm { profile, .. } if profile == "prod-main"));
 
-        assert!(f.c.rename_profile("prod-main", "oauth").unwrap_err().contains("Đã có profile"));
+        assert!(f.c.rename_profile("prod-main", "oauth").unwrap_err().contains("already exists"));
     }
 
     #[test]
@@ -837,6 +840,6 @@ mod tests {
         assert!(kinds.contains(&("ci".into(), ops_aws::ProfileKind::Static)));
         assert!(kinds.contains(&("corp".into(), ops_aws::ProfileKind::Sso)));
         assert!(!format!("{:?}", s.profiles).contains("EXAMPLEKEY"));
-        assert!(f.c.add_sso_profile(&spec).unwrap_err().contains("Đã có profile"));
+        assert!(f.c.add_sso_profile(&spec).unwrap_err().contains("already exists"));
     }
 }

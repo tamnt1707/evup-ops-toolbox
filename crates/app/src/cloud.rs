@@ -1,4 +1,5 @@
 //! Cloudflare page: token in the Keychain + API reads. Every function blocks; call from a background thread.
+use ops_core::tr;
 use ops_cloudflare::{valid_token, Account, Client, Keychain, Kind, Row, Section, TokenStore, API_BASE};
 use std::sync::Arc;
 
@@ -34,10 +35,10 @@ impl Cloud {
     pub fn save_token(&self, token: &str) -> Result<(), String> {
         let token = token.trim();
         if !valid_token(token) {
-            return Err("Token không đúng dạng (hãy dán nguyên chuỗi API token)".into());
+            return Err(tr!("That does not look like a token (paste the whole API token)", "Token không đúng dạng (hãy dán nguyên chuỗi API token)"));
         }
         if Client::with_base(&self.base, token).accounts()?.is_empty() {
-            return Err("Token không thấy account nào. Thêm quyền Account → Account Settings → Read".into());
+            return Err(tr!("The token sees no account. Add Account → Account Settings → Read", "Token không thấy account nào. Thêm quyền Account → Account Settings → Read"));
         }
         self.store.save(token)
     }
@@ -55,18 +56,18 @@ impl Cloud {
             .find(|a| a.id == account)
             .or_else(|| accounts.first())
             .map(|a| a.id.clone())
-            .ok_or("Token không thấy account nào")?;
+            .ok_or_else(|| tr!("The token sees no account", "Token không thấy account nào"))?;
         let sections = std::thread::scope(|s| {
             let jobs: Vec<_> = Kind::ALL.iter().map(|&k| (k, s.spawn({ let (c, id) = (&client, &id); move || c.section(id, k) }))).collect();
             jobs.into_iter()
-                .map(|(kind, j)| j.join().unwrap_or(Section { kind, rows: Err("lỗi nội bộ".into()) }))
+                .map(|(kind, j)| j.join().unwrap_or(Section { kind, rows: Err(tr!("internal error", "lỗi nội bộ")) }))
                 .collect()
         });
         Ok(Some(Overview { accounts, account_id: id, sections }))
     }
 
     pub fn dns(&self, zone: &str) -> Result<Vec<Row>, String> {
-        self.client()?.ok_or("Chưa có token")?.dns_records(zone)
+        self.client()?.ok_or_else(|| tr!("No token yet", "Chưa có token"))?.dns_records(zone)
     }
 }
 
@@ -97,9 +98,9 @@ mod tests {
         // Nothing listens on port 1: a network call would surface as an error instead of None.
         let c = Cloud::with_parts(mem.clone(), "http://127.0.0.1:1");
         assert_eq!(c.overview("").unwrap(), None);
-        assert!(c.dns("z").unwrap_err().contains("Chưa có token"));
-        assert!(c.save_token("short").unwrap_err().contains("dạng"));
-        assert!(c.save_token(&"a".repeat(40)).unwrap_err().contains("không gọi được"));
+        assert!(c.dns("z").unwrap_err().contains("No token"));
+        assert!(c.save_token("short").unwrap_err().contains("look like"));
+        assert!(c.save_token(&"a".repeat(40)).unwrap_err().contains("could not reach"));
         assert_eq!(mem.load().unwrap(), None, "token chưa được xác nhận thì không lưu");
     }
 }

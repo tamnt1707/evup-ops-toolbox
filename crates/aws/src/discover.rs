@@ -1,4 +1,5 @@
 //! Read-only AWS scans used to pick the bastion and database for SSM tunnels.
+use ops_core::tr;
 use ops_core::{run_cmd, Error, Result};
 use std::time::Duration;
 
@@ -67,7 +68,7 @@ fn run_json(aws_bin: &str, args: &[&str]) -> Result<String> {
     if o.status_ok {
         Ok(o.stdout)
     } else {
-        Err(Error::Command(o.stderr.lines().find(|l| !l.trim().is_empty()).unwrap_or("aws lỗi").trim().to_string()))
+        Err(Error::Command(o.stderr.lines().find(|l| !l.trim().is_empty()).map(|l| l.trim().to_string()).unwrap_or_else(|| tr!("aws failed", "aws lỗi"))))
     }
 }
 
@@ -79,12 +80,12 @@ pub fn list_instances_with(
     tag: Option<(&str, &str)>,
 ) -> Result<Vec<Instance>> {
     if !arg_ok(profile) || !region_ok(region) {
-        return Err(Error::Command("profile hoặc region không hợp lệ".into()));
+        return Err(Error::Command(tr!("invalid profile or region", "profile hoặc region không hợp lệ")));
     }
     let mut filters = vec!["Name=instance-state-name,Values=running".to_string()];
     if let Some((k, v)) = tag {
         if !arg_ok(k) || !arg_ok(v) || k.contains('=') || v.contains(',') {
-            return Err(Error::Command("tag lọc không hợp lệ".into()));
+            return Err(Error::Command(tr!("invalid tag filter", "tag lọc không hợp lệ")));
         }
         filters.push(format!("Name=tag:{k},Values={v}"));
     }
@@ -117,7 +118,7 @@ pub fn parse_db(json: &str) -> Result<Vec<DbEndpoint>> {
 /// RDS instances + Aurora clusters. A permission error on one kind is ignored if the other returns results.
 pub fn list_databases_with(aws_bin: &str, profile: &str, region: &str) -> Result<Vec<DbEndpoint>> {
     if !arg_ok(profile) || !region_ok(region) {
-        return Err(Error::Command("profile hoặc region không hợp lệ".into()));
+        return Err(Error::Command(tr!("invalid profile or region", "profile hoặc region không hợp lệ")));
     }
     let run = |cmd: &str, query: &str| {
         run_json(

@@ -32,7 +32,7 @@ fn main() {
                 .current_dir(&root)
                 .status()
                 .expect("cargo");
-            assert!(st.success(), "build release thất bại");
+            assert!(st.success(), "release build failed");
             let app = bundle(
                 &root.join("target/release/ops-gui"),
                 &root.join("assets/Info.plist"),
@@ -42,7 +42,7 @@ fn main() {
             .expect("bundle");
             println!("{}", app.display());
         }
-        _ => eprintln!("dùng: cargo xtask bundle"),
+        _ => eprintln!("usage: cargo xtask bundle"),
     }
 }
 

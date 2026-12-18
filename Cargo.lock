@@ -3184,6 +3184,7 @@ dependencies = [
 name = "ops-cloudflare"
 version = "0.1.0"
 dependencies = [
+ "ops-core",
  "security-framework",
  "serde_json",
  "ureq",
@@ -3203,6 +3204,7 @@ dependencies = [
  "ops-app",
  "ops-aws",
  "ops-cloudflare",
+ "ops-core",
  "ops-tunnel",
  "slint",
  "slint-build",
