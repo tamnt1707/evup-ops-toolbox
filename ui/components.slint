@@ -190,3 +190,119 @@ export component LoadingRow inherits HorizontalLayout {
     Spinner { indeterminate: true; width: 20px; height: 20px; }
     Text { text: root.text; font-size: 13px; font-weight: 600; color: Theme.text-dim; vertical-alignment: center; }
 }
+
+// The app's select box: a flat field with a chevron, and a list that drops under it.
+export component Select inherits Rectangle {
+    in property <[string]> model;
+    in-out property <int> current-index;
+    callback selected();
+
+    private property <length> row-height: 28px;
+    private property <length> list-height: min(root.model.length * row-height, 9 * row-height);
+
+    // As the built-in box does: a new list keeps the choice inside its bounds.
+    changed model => {
+        root.current-index = max(0, min(root.current-index, root.model.length - 1));
+    }
+
+    function pick(i: int) {
+        if (i >= 0 && i < root.model.length) {
+            root.current-index = i;
+            root.selected();
+        }
+    }
+
+    height: 30px;
+    min-width: 120px;
+    horizontal-stretch: 1;
+    border-radius: 6px;
+    border-width: 1px;
+    border-color: fs.has-focus ? Theme.accent : Theme.border;
+    background: ta.has-hover ? Theme.hover : Theme.card;
+    accessible-role: combobox;
+    accessible-value: root.current-index >= 0 && root.current-index < root.model.length ? root.model[root.current-index] : "";
+    accessible-action-default => { popup.show(); }
+
+    Text {
+        x: 10px;
+        width: parent.width - 36px;
+        text: root.accessible-value;
+        font-size: 12px;
+        color: Theme.text;
+        overflow: elide;
+        vertical-alignment: center;
+    }
+    Path {
+        x: parent.width - 21px;
+        y: (parent.height - self.height) / 2;
+        width: 10px;
+        height: 6px;
+        viewbox-width: 10;
+        viewbox-height: 6;
+        commands: "M 1 1 L 5 5 L 9 1";
+        stroke: Theme.muted;
+        stroke-width: 1.5px;
+    }
+    fs := FocusScope {
+        width: 0px;
+        key-pressed(event) => {
+            if (event.text == Key.DownArrow) { root.pick(root.current-index + 1); return accept; }
+            if (event.text == Key.UpArrow) { root.pick(root.current-index - 1); return accept; }
+            if (event.text == Key.Return || event.text == " ") { popup.show(); return accept; }
+            reject
+        }
+    }
+    ta := TouchArea {
+        mouse-cursor: pointer;
+        clicked => { fs.focus(); popup.show(); }
+    }
+
+    popup := PopupWindow {
+        x: 0;
+        y: root.height + 4px;
+        width: root.width;
+        height: root.list-height + 8px;
+        close-policy: close-on-click;
+        Rectangle {
+            background: Theme.card;
+            border-radius: 8px;
+            border-width: 1px;
+            border-color: Theme.border;
+            drop-shadow-blur: 16px;
+            drop-shadow-color: #00000050;
+            Flickable {
+                x: 4px;
+                y: 4px;
+                width: parent.width - 8px;
+                height: root.list-height;
+                content-height: root.model.length * root.row-height;
+                for item[i] in root.model: Rectangle {
+                    y: i * root.row-height;
+                    height: root.row-height;
+                    border-radius: 5px;
+                    background: row.has-hover ? Theme.accent : transparent;
+                    Text {
+                        x: 8px;
+                        width: parent.width - 32px;
+                        text: item;
+                        font-size: 12px;
+                        color: row.has-hover ? #ffffff : Theme.text;
+                        overflow: elide;
+                        vertical-alignment: center;
+                    }
+                    Text {
+                        x: parent.width - 20px;
+                        text: i == root.current-index ? "✓" : "";
+                        font-size: 12px;
+                        color: row.has-hover ? #ffffff : Theme.accent;
+                        vertical-alignment: center;
+                    }
+                    row := TouchArea {
+                        mouse-cursor: pointer;
+                        clicked => { root.pick(i); }
+                    }
+                }
+            }
+        }
+    }
+}

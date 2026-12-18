@@ -1,7 +1,7 @@
-import { ScrollView, LineEdit, ComboBox } from "std-widgets.slint";
+import { ScrollView, LineEdit } from "std-widgets.slint";
 import { Theme } from "theme.slint";
 import { TunnelForm } from "tunnel_form.slint";
-import { Btn, Pill, Card, Modal, LoadingRow } from "components.slint";
+import { Btn, Pill, Card, Modal, LoadingRow, Select } from "components.slint";
 import { TunnelRow } from "theme.slint";
 
 component Picker inherits VerticalLayout {
@@ -15,7 +15,7 @@ component Picker inherits VerticalLayout {
     Text { text: root.label; font-size: 11px; color: Theme.muted; }
     HorizontalLayout {
         spacing: 6px;
-        ComboBox {
+        Select {
             horizontal-stretch: 1;
             model: root.options;
             current-index <=> root.index;
@@ -118,14 +118,14 @@ export component TunnelDialogs inherits Rectangle {
 
                 if TunnelForm.type-index == 0: VerticalLayout {
                     spacing: 10px;
-                    Field { label: "Context"; ComboBox { model: TunnelForm.context-options; current-index <=> TunnelForm.ctx-index; selected => { TunnelForm.context-changed(); } } }
+                    Field { label: "Context"; Select { model: TunnelForm.context-options; current-index <=> TunnelForm.ctx-index; selected => { TunnelForm.context-changed(); } } }
                     Picker {
                         label: "Namespace";
                         options: TunnelForm.ns-options; index <=> TunnelForm.ns-index; note: TunnelForm.ns-note;
                         chosen(i) => { TunnelForm.choose("ns", i); }
                         rescan => { TunnelForm.rescan("ns"); }
                     }
-                    Field { label: @tr("Kind"); ComboBox { model: ["Service (svc)", "Pod"]; current-index <=> TunnelForm.kind-index; selected => { TunnelForm.kind-changed(); } } }
+                    Field { label: @tr("Kind"); Select { model: ["Service (svc)", "Pod"]; current-index <=> TunnelForm.kind-index; selected => { TunnelForm.kind-changed(); } } }
                     Picker {
                         label: TunnelForm.kind-index == 1 ? @tr("Pod (running)") : "Service";
                         options: TunnelForm.res-options; index <=> TunnelForm.res-index; note: TunnelForm.res-note;
@@ -142,7 +142,7 @@ export component TunnelDialogs inherits Rectangle {
                             label: "AWS profile";
                             // No dropdown for a single profile (Slint's one-item popup shows a needless scrollbar).
                             if TunnelForm.profile-options.length <= 1: LineEdit { read-only: true; text: TunnelForm.profile-options.length == 1 ? TunnelForm.profile-options[0] : @tr("No profile"); }
-                            if TunnelForm.profile-options.length > 1: ComboBox { model: TunnelForm.profile-options; current-index <=> TunnelForm.profile-index; selected => { TunnelForm.profile-changed(); } }
+                            if TunnelForm.profile-options.length > 1: Select { model: TunnelForm.profile-options; current-index <=> TunnelForm.profile-index; selected => { TunnelForm.profile-changed(); } }
                         }
                         Field {
                             label: "Region";

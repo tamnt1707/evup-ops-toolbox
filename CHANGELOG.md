@@ -6,6 +6,10 @@ All notable changes to this project are written here. The format follows
 
 ## [Unreleased]
 
+### Changed
+
+- Select boxes follow the look of the app instead of the system style, in light and dark.
+
 ## [0.3.0] - 2026-12-18
 
 ### Added

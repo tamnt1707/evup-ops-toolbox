@@ -1,7 +1,7 @@
-import { ScrollView, LineEdit, ComboBox } from "std-widgets.slint";
+import { ScrollView, LineEdit } from "std-widgets.slint";
 import { Theme } from "theme.slint";
 import { CloudForm, CloudRow, CloudSection, CloudChart } from "cloud_form.slint";
-import { Btn, Card, Loading, PageHeader, Tab } from "components.slint";
+import { Btn, Card, Loading, PageHeader, Tab, Select } from "components.slint";
 import { StatTile, ChartCard } from "cloud_charts.slint";
 
 component Line inherits Rectangle {
@@ -115,12 +115,13 @@ export component CloudScreen inherits Rectangle {
 
         if CloudForm.connected: HorizontalLayout {
             spacing: 8px;
-            if CloudForm.accounts.length > 1: ComboBox {
-                horizontal-stretch: 1;
+            if CloudForm.accounts.length > 1: Select {
+                width: 280px;
                 model: CloudForm.accounts;
                 current-index <=> CloudForm.account-index;
                 selected => { CloudForm.account-changed(); }
             }
+            if CloudForm.accounts.length > 1: Rectangle { horizontal-stretch: 1; }
             if CloudForm.accounts.length == 1: Text { text: CloudForm.accounts[0]; font-size: 12px; color: Theme.text-dim; vertical-alignment: center; overflow: elide; horizontal-stretch: 1; }
             Rectangle { horizontal-stretch: 0; }
             if CloudForm.auth != "token": Text { text: @tr("via {0}", CloudForm.auth); font-size: 12px; color: Theme.muted; vertical-alignment: center; }

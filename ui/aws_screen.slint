@@ -1,6 +1,6 @@
-import { ScrollView, LineEdit, ComboBox } from "std-widgets.slint";
+import { ScrollView, LineEdit } from "std-widgets.slint";
 import { Theme, ProfileRow } from "theme.slint";
-import { Btn, IconBtn, Pill, StatusPill, Card, PageHeader, Modal, Tab } from "components.slint";
+import { Btn, IconBtn, Pill, StatusPill, Card, PageHeader, Modal, Tab, Select } from "components.slint";
 import { TunnelForm } from "tunnel_form.slint";
 import { TunnelList, TunnelDialogs } from "tunnel_screen.slint";
 import { ProfileForm } from "profile_form.slint";
@@ -151,7 +151,7 @@ export component AwsScreen inherits Rectangle {
                 Text { text: @tr("Add AWS profile"); font-size: 15px; font-weight: 700; color: Theme.text; }
                 HorizontalLayout {
                     spacing: 10px;
-                    FormField { label: @tr("Type"); ComboBox { model: ["SSO", "Access key"]; current-index <=> ProfileForm.type-index; } }
+                    FormField { label: @tr("Type"); Select { model: ["SSO", "Access key"]; current-index <=> ProfileForm.type-index; } }
                     FormField { label: @tr("Profile name"); LineEdit { text <=> ProfileForm.name; placeholder-text: @tr("e.g. my-dev"); } }
                 }
                 if ProfileForm.type-index == 0: VerticalLayout {
