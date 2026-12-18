@@ -52,6 +52,19 @@ fn window() -> Vec<String> {
     (0..DAYS).rev().map(|i| date(today.saturating_sub(i))).collect()
 }
 
+/// Permission failures get an actionable message; anything else is passed through.
+fn explain(message: &str, permission: &str) -> String {
+    let m = message.to_lowercase();
+    if m.contains("not authorized") || m.contains("does not have access") || m.contains("permission") {
+        tr!(
+            "The token lacks the permission {permission}",
+            "Token thiếu quyền {permission}"
+        )
+    } else {
+        message.to_string()
+    }
+}
+
 fn num(v: &Value, group: &str, key: &str) -> u64 {
     v.get(group).and_then(|g| g.get(key)).and_then(Value::as_u64).unwrap_or(0)
 }
@@ -80,15 +93,13 @@ fn ranked(map: BTreeMap<String, u64>) -> Vec<(String, u64)> {
 }
 
 impl Client {
-    fn graphql(&self, query: &str, variables: Value) -> Result<Value, String> {
+    /// `permission` is the one this query needs, named in the error shown to the user.
+    fn graphql(&self, query: &str, variables: Value, permission: &str) -> Result<Value, String> {
         let v = self.post_query("/graphql", &json!({ "query": query, "variables": variables }))?;
-        if let Some(m) = v.get("errors").and_then(|e| e.get(0)).and_then(|e| e.get("message")).and_then(Value::as_str) {
-            return Err(tr!(
-                "{m} (the token may lack Account Analytics → Read or Zone Analytics → Read)",
-                "{m} (token có thể thiếu quyền Account Analytics → Read hoặc Zone Analytics → Read)"
-            ));
+        match v.get("errors").and_then(|e| e.get(0)).and_then(|e| e.get("message")).and_then(Value::as_str) {
+            Some(m) => Err(explain(m, permission)),
+            None => Ok(v),
         }
-        Ok(v)
     }
 
     fn account_rows(&self, account: &str, body: &str, dates: &[String]) -> Result<Vec<Value>, String> {
@@ -96,7 +107,8 @@ impl Client {
         let query = format!(
             "query($account: string!, $from: Date!, $to: Date!) {{ viewer {{ accounts(filter: {{accountTag: $account}}) {{ rows: {body} }} }} }}"
         );
-        let v = self.graphql(&query, json!({ "account": account, "from": dates.first(), "to": dates.last() }))?;
+        let variables = json!({ "account": account, "from": dates.first(), "to": dates.last() });
+        let v = self.graphql(&query, variables, "Account → Account Analytics → Read")?;
         Ok(v.pointer("/data/viewer/accounts/0/rows").and_then(Value::as_array).cloned().unwrap_or_default())
     }
 
@@ -138,6 +150,7 @@ impl Client {
             let v = self.graphql(
                 "query($zones: [string!], $from: Date!, $to: Date!) { viewer { zones(filter: {zoneTag_in: $zones}) { rows: httpRequests1dGroups(limit: 100, filter: {date_geq: $from, date_leq: $to}) { sum { requests bytes } dimensions { date } } } } }",
                 json!({ "zones": chunk, "from": dates.first(), "to": dates.last() }),
+                "Zone → Analytics → Read",
             )?;
             for zone in v.pointer("/data/viewer/zones").and_then(Value::as_array).into_iter().flatten() {
                 rows.extend(zone.get("rows").and_then(Value::as_array).cloned().unwrap_or_default());
@@ -173,6 +186,13 @@ mod tests {
         assert_eq!(date(20_805), "2026-12-18");
         assert_eq!(date(19_782), "2024-02-29");
         assert_eq!(window().len() as u64, DAYS);
+    }
+
+    #[test]
+    fn names_the_missing_permission_only_for_permission_errors() {
+        let e = explain("zones [abc] are not authorized", "Zone → Analytics → Read");
+        assert_eq!(e, "The token lacks the permission Zone → Analytics → Read");
+        assert_eq!(explain("unknown field \"x\"", "p"), "unknown field \"x\"");
     }
 
     #[test]
