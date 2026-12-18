@@ -106,6 +106,9 @@ impl Controller {
         let kube = ops_k8s::load_kubeconfig(&self.paths.kubeconfig);
         let selected = envfile::read_env(&self.paths.env_file);
         let specs = ops_tunnel::load_specs(&self.paths.tunnels_file);
+        if let Ok(list) = &specs {
+            self.tunnels.adopt(list);
+        }
         let mut errs = Vec::new();
         self.mutate(|s| {
             match profiles {
