@@ -3161,7 +3161,7 @@ dependencies = [
 
 [[package]]
 name = "ops-app"
-version = "0.3.0"
+version = "0.4.0"
 dependencies = [
  "ops-aws",
  "ops-cloudflare",
@@ -3173,7 +3173,7 @@ dependencies = [
 
 [[package]]
 name = "ops-aws"
-version = "0.3.0"
+version = "0.4.0"
 dependencies = [
  "ops-core",
  "serde_json",
@@ -3182,7 +3182,7 @@ dependencies = [
 
 [[package]]
 name = "ops-cloudflare"
-version = "0.3.0"
+version = "0.4.0"
 dependencies = [
  "ops-core",
  "security-framework",
@@ -3193,14 +3193,14 @@ dependencies = [
 
 [[package]]
 name = "ops-core"
-version = "0.3.0"
+version = "0.4.0"
 dependencies = [
  "tempfile",
 ]
 
 [[package]]
 name = "ops-gui"
-version = "0.3.0"
+version = "0.4.0"
 dependencies = [
  "ops-app",
  "ops-aws",
@@ -3213,7 +3213,7 @@ dependencies = [
 
 [[package]]
 name = "ops-k8s"
-version = "0.3.0"
+version = "0.4.0"
 dependencies = [
  "ops-core",
  "serde",
@@ -3224,7 +3224,7 @@ dependencies = [
 
 [[package]]
 name = "ops-tunnel"
-version = "0.3.0"
+version = "0.4.0"
 dependencies = [
  "libc",
  "ops-aws",
@@ -5862,7 +5862,7 @@ checksum = "ec7a2a501ed189703dba8b08142f057e887dfc4b2cc4db2d343ac6376ba3e0b9"
 
 [[package]]
 name = "xtask"
-version = "0.3.0"
+version = "0.4.0"
 dependencies = [
  "tempfile",
 ]
