@@ -114,11 +114,7 @@ pub(crate) fn row(kind: Kind, v: &Value) -> Row {
         }
         Kind::Workers => (text(v, "id"), text(v, "id"), tr!("modified {}", "sửa lần cuối {}", day(v, "modified_on"))),
         Kind::Pages => (text(v, "name"), text(v, "name"), text(v, "subdomain")),
-        Kind::D1 => {
-            let tables = v.get("num_tables").and_then(Value::as_u64).map(|n| tr!("{n} tables", "{n} bảng"));
-            let created = tr!("created {}", "tạo {}", day(v, "created_at"));
-            (text(v, "uuid"), text(v, "name"), [tables, Some(created)].into_iter().flatten().collect::<Vec<_>>().join("  ·  "))
-        }
+        Kind::D1 => (text(v, "uuid"), text(v, "name"), tr!("created {}", "tạo {}", day(v, "created_at"))),
         Kind::DurableObjects => {
             let storage = if v.get("use_sqlite").and_then(Value::as_bool) == Some(true) { "SQLite" } else { "key-value" };
             (text(v, "id"), text(v, "name"), [text(v, "script"), text(v, "class"), storage.into()].join("  ·  "))
@@ -135,7 +131,12 @@ pub(crate) fn row(kind: Kind, v: &Value) -> Row {
         }
         Kind::Tunnels => (text(v, "id"), text(v, "name"), text(v, "status")),
     };
-    Row { id, title, detail, info: info(v) }
+    let mut info = info(v);
+    // The D1 list answers 0 tables for every database; only the single-item call knows.
+    if kind == Kind::D1 {
+        info.retain(|f| f.0 != "num_tables" && f.0 != "file_size");
+    }
+    Row { id, title, detail, info }
 }
 
 /// Flatten an item into (key, value) pairs: scalars, lists of scalars and one level of nesting.

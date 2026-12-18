@@ -68,6 +68,9 @@ pub struct Detail {
     pub errors: Vec<String>,
 }
 
+/// Databases asked for their size at the same time.
+const D1_AT_ONCE: usize = 8;
+
 /// Where the resources come from: the REST API, or `cf` commands.
 enum Source {
     Api(Client),
@@ -79,6 +82,32 @@ impl Source {
         match self {
             Source::Api(c) => c.section(account, kind),
             Source::Cf(c) => c.section(account, kind),
+        }
+    }
+
+    fn item(&self, account: &str, kind: Kind, id: &str) -> Result<Vec<(String, String)>, String> {
+        match self {
+            Source::Api(c) => c.item(account, kind, id),
+            Source::Cf(c) => c.item(account, kind, id),
+        }
+    }
+
+    /// Put each database's table count and size in front of its row. One that cannot be read stays as listed.
+    fn add_d1_sizes(&self, account: &str, rows: &mut [Row]) {
+        for batch in rows.chunks_mut(D1_AT_ONCE) {
+            std::thread::scope(|s| {
+                for row in batch {
+                    s.spawn(move || {
+                        let Ok(fields) = self.item(account, Kind::D1, &row.id) else { return };
+                        let number = |key: &str| fields.iter().find(|f| f.0 == key).and_then(|f| f.1.parse::<u64>().ok());
+                        let tables = number("num_tables").map(|n| tr!("{n} tables", "{n} bảng"));
+                        let size = number("file_size").map(dashboard::bytes);
+                        let parts = [tables, size, Some(std::mem::take(&mut row.detail))];
+                        row.detail = parts.into_iter().flatten().collect::<Vec<_>>().join("  ·  ");
+                        row.info.extend(fields.into_iter().filter(|f| f.0 == "num_tables" || f.0 == "file_size"));
+                    });
+                }
+            });
         }
     }
 }
@@ -249,7 +278,10 @@ impl Cloud {
         if let Some(rows) = hit {
             return Section { kind, rows: Ok(rows) };
         }
-        let section = source.section(account, kind);
+        let mut section = source.section(account, kind);
+        if let (Kind::D1, Ok(rows)) = (kind, &mut section.rows) {
+            source.add_d1_sizes(account, rows);
+        }
         if let Ok(rows) = &section.rows {
             let mut c = self.cache();
             if c.account == account {
@@ -317,10 +349,7 @@ impl Cloud {
         let mut errors = Vec::new();
         let mut info: BTreeMap<String, String> = row.info.iter().cloned().collect();
         let (more, usage) = std::thread::scope(|s| {
-            let item = s.spawn(|| match &source {
-                Source::Api(c) => c.item(&account, kind, key),
-                Source::Cf(c) => c.item(&account, kind, key),
-            });
+            let item = s.spawn(|| source.item(&account, kind, key));
             let usage = match &source {
                 Source::Api(c) => c.usage(&account, kind, key),
                 Source::Cf(c) => c.usage(&account, kind, key),
@@ -428,6 +457,29 @@ esac"#;
         c.disconnect().unwrap();
         assert_eq!(c.auth(), Auth::Token);
         assert_eq!(c.load("", None).unwrap(), None);
+    }
+
+    /// cf's list says `num_tables: 0` for every database; only `get` has the real number.
+    #[test]
+    fn d1_table_counts_come_from_get_not_from_the_list() {
+        use std::os::unix::fs::PermissionsExt;
+        let d = tempfile::tempdir().unwrap();
+        let c = Cloud::with_parts(Arc::new(Mem::default()), "http://127.0.0.1:1", d.path().join("auth"), shell(&d));
+        let cf = d.path().join("cf");
+        let script = r#"#!/bin/sh
+case "$*" in
+  "auth whoami") echo '{"authenticated":true,"accounts":[{"id":"a1","name":"Me"}]}';;
+  "d1 list --per-page 100") echo '[{"uuid":"a","name":"one","num_tables":0,"created_at":"2026-12-16T00:00:00Z"},{"uuid":"b","name":"two","num_tables":0,"created_at":"2026-11-18T00:00:00Z"}]';;
+  "d1 get a") echo '{"uuid":"a","num_tables":6,"file_size":86016}';;
+  *) echo 'no' >&2; exit 1;;
+esac"#;
+        std::fs::write(&cf, script).unwrap();
+        std::fs::set_permissions(&cf, std::fs::Permissions::from_mode(0o755)).unwrap();
+        c.connect(Tool::Cf, Arc::new(|_| {})).unwrap();
+        let rows = c.load("a1", Some(Kind::D1)).unwrap().unwrap().section.unwrap().rows.unwrap();
+        assert_eq!(rows[0].detail, "6 tables  ·  84 KB  ·  created 2026-12-16");
+        assert_eq!(rows[1].detail, "created 2026-11-18", "unknown is left out, never shown as 0");
+        assert!(!rows[1].info.iter().any(|f| f.0 == "num_tables"), "{rows:?}");
     }
 
     #[test]
