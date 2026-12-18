@@ -6,6 +6,8 @@ All notable changes to this project are written here. The format follows
 
 ## [Unreleased]
 
+## [0.3.0] - 2026-12-18
+
 ### Added
 
 - Cloudflare: every service tab compares its resources (size, rows, requests, CPU time, errors), with charts that fit the data: curves over time, rings for shares, a stacked line for request outcomes.
@@ -15,6 +17,7 @@ All notable changes to this project are written here. The format follows
 ### Fixed
 
 - The Cloudflare connect form no longer says `cf` cannot list tunnels, and names the Billing permission the plan card needs.
+- Durable Objects errors read through Wrangler or an API token no longer count clients that disconnected.
 
 ## [0.2.0] - 2026-12-18
 
