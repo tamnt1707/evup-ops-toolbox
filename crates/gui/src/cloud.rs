@@ -1,8 +1,9 @@
 //! Cloudflare page: connects `CloudForm` (Slint global) to `ops_app::cloud`. Network calls run on background threads.
 use crate::{AppWindow, CloudBar, CloudChart, CloudForm, CloudRow, CloudSection, CloudTile};
-use ops_app::cloud::{Cloud, Overview};
+use ops_app::cloud::{Cloud, Connect, Overview};
 use ops_app::dashboard;
-use ops_cloudflare::{Kind, Row};
+use ops_cloudflare::{Kind, Row, Tool};
+use ops_core::OnLine;
 use slint::{ComponentHandle, ModelRc, SharedString, VecModel};
 use std::cell::RefCell;
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -49,6 +50,7 @@ fn show(ui: &AppWindow, o: Option<Overview>) {
     ACCOUNT_IDS.with(|ids| *ids.borrow_mut() = o.accounts.iter().map(|a| a.id.clone()).collect());
     g.set_accounts(ModelRc::new(VecModel::from(names)));
     g.set_account_index(index as i32);
+    g.set_auth(o.auth.name().into());
     dashboard_models(ui, &o.stats);
     let charts = dashboard::charts(&o.stats);
     let sections: Vec<CloudSection> = o
@@ -99,6 +101,60 @@ fn refresh(ui: &AppWindow, cloud: &Cloud, job: impl FnOnce(&Cloud) -> Result<(),
     });
 }
 
+/// Shows a tool's output as it arrives (login link, one-time code, install progress).
+fn log_to(ui: &AppWindow) -> OnLine {
+    let weak = ui.as_weak();
+    std::sync::Arc::new(move |line: &str| {
+        let line = plain(line);
+        if line.is_empty() {
+            return;
+        }
+        let _ = weak.upgrade_in_event_loop(move |ui| {
+            let g = ui.global::<CloudForm>();
+            let all = format!("{}{line}\n", g.get_cli_log());
+            // keep the last few lines
+            let lines: Vec<&str> = all.lines().collect();
+            let tail = lines[lines.len().saturating_sub(8)..].join("\n");
+            g.set_cli_log(format!("{tail}\n").into());
+        });
+    })
+}
+
+/// Drop terminal colour codes and control characters.
+fn plain(line: &str) -> String {
+    let mut out = String::new();
+    let mut chars = line.chars();
+    while let Some(c) = chars.next() {
+        if c == '\u{1b}' {
+            chars.find(|c| c.is_ascii_alphabetic());
+        } else if !c.is_control() {
+            out.push(c);
+        }
+    }
+    out.trim().to_string()
+}
+
+/// Connect through a command line tool, installing it first when asked to.
+fn use_tool(ui: &AppWindow, cloud: &Cloud, name: &str, install: bool) {
+    let Some(tool) = Tool::from_name(name) else { return };
+    let g = ui.global::<CloudForm>();
+    if g.get_busy() {
+        return;
+    }
+    g.set_cli_log("".into());
+    g.set_cli_missing("".into());
+    let (log, weak) = (log_to(ui), ui.as_weak());
+    refresh(ui, cloud, move |c| {
+        if install {
+            c.install(tool, log.clone())?;
+        }
+        if c.connect(tool, log)? == Connect::Missing(tool) {
+            let _ = weak.upgrade_in_event_loop(move |ui| ui.global::<CloudForm>().set_cli_missing(tool.name().into()));
+        }
+        Ok(())
+    });
+}
+
 pub fn wire(ui: &AppWindow) {
     let cloud = Cloud::default();
     let g = ui.global::<CloudForm>();
@@ -131,7 +187,19 @@ pub fn wire(ui: &AppWindow) {
     on!(on_forget_token, |ui, c| {
         ui.global::<CloudForm>().set_connected(false);
         ACCOUNT_IDS.with(|ids| ids.borrow_mut().clear());
-        refresh(&ui, c, |c| c.forget_token());
+        refresh(&ui, c, |c| c.disconnect());
+    });
+    let (c, w) = (cloud.clone(), ui.as_weak());
+    g.on_connect_cli(move |name| {
+        if let Some(ui) = w.upgrade() {
+            use_tool(&ui, &c, &name, false);
+        }
+    });
+    let (c, w) = (cloud.clone(), ui.as_weak());
+    g.on_install_cli(move |name| {
+        if let Some(ui) = w.upgrade() {
+            use_tool(&ui, &c, &name, true);
+        }
     });
     g.on_open_token_page(|| {
         let _ = std::process::Command::new("open").arg("https://dash.cloudflare.com/profile/api-tokens").spawn();

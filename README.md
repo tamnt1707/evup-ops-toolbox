@@ -70,6 +70,17 @@ Create a **Custom Token** at <https://dash.cloudflare.com/profile/api-tokens> wi
 
 Paste it into the Cloudflare page. It is stored in the macOS Keychain, never in a file. Do not use the Global API Key. A missing permission only affects the part of the page that needs it.
 
+### Or use a command line login
+
+Instead of a token you can connect with [Wrangler](https://developers.cloudflare.com/workers/wrangler/) or the newer [Cloudflare CLI (`cf`)](https://developers.cloudflare.com/cf/). The tool must be installed (`npm install --global wrangler` or `npm install --global cf`; the app offers to run that for you). An existing login is reused; otherwise your browser opens.
+
+| | Token | Wrangler | cf |
+|---|---|---|---|
+| Resource lists | yes | what the login allows | yes, except Tunnels |
+| Charts | yes | what the login allows | no (cf has no analytics command) |
+
+These logins can also write to your account. The app only reads with them.
+
 ## What the app touches
 
 | Path | Access |
@@ -78,6 +89,7 @@ Paste it into the Cloudflare page. It is stored in the macOS Keychain, never in 
 | kubeconfig (`$KUBECONFIG` or `~/.kube/config`) | read; `current-context` written when you set a default |
 | `~/.config/ops-toolbox/` | env file, saved tunnels, UI language |
 | Keychain | the Cloudflare token |
+| `wrangler` / `cf` | only when you connect with them: `list` commands, `auth` token/status/login |
 
 Secrets in `~/.aws/credentials` are never stored or displayed by the app.
 

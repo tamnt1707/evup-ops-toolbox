@@ -243,3 +243,30 @@ msgstr "{0} tunnel · AWS SSM qua bastion"
 
 msgid "Tunnels: {0} · kubectl port-forward"
 msgstr "{0} tunnel · kubectl port-forward"
+
+msgid "Or use a command line login"
+msgstr "Hoặc dùng đăng nhập của công cụ dòng lệnh"
+
+msgid "An existing login is reused; otherwise your browser opens. The app only reads, but these logins can also write.\nWrangler shows charts if its login allows it. The new Cloudflare CLI (cf) has no analytics, so it lists resources only."
+msgstr "Đã đăng nhập sẵn thì dùng luôn, chưa thì trình duyệt sẽ mở. App chỉ đọc, nhưng các đăng nhập này có cả quyền ghi.\nWrangler hiện được biểu đồ nếu đăng nhập cho phép. Cloudflare CLI mới (cf) không có thống kê nên chỉ liệt kê tài nguyên."
+
+msgid "Connect with Wrangler"
+msgstr "Kết nối bằng Wrangler"
+
+msgid "Connect with Cloudflare CLI (cf)"
+msgstr "Kết nối bằng Cloudflare CLI (cf)"
+
+msgid "{0} is required but not installed. Install it with:"
+msgstr "Cần {0} nhưng máy chưa cài. Cài bằng lệnh:"
+
+msgid "Install now"
+msgstr "Cài ngay"
+
+msgid "via {0}"
+msgstr "qua {0}"
+
+msgid "Disconnect"
+msgstr "Ngắt kết nối"
+
+msgid "Read-only · using your command line login"
+msgstr "Chỉ đọc · dùng đăng nhập dòng lệnh của bạn"

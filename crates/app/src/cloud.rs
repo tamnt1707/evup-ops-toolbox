@@ -1,35 +1,100 @@
 //! Cloudflare page: token in the Keychain + API reads. Every function blocks; call from a background thread.
 use ops_core::tr;
-use ops_cloudflare::{valid_token, Account, Client, Keychain, Kind, Row, Section, Stats, TokenStore, API_BASE};
-use std::sync::Arc;
+use ops_cloudflare::{login_shell_path, valid_token, Account, Cf, Client, Keychain, Kind, Row, Section, Shell, Stats, TokenStore, Tool, API_BASE};
+use ops_core::OnLine;
+use std::path::PathBuf;
+use std::sync::{Arc, OnceLock};
+
+/// How the app authenticates to Cloudflare.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Auth {
+    /// A read-only API token kept in the Keychain.
+    Token,
+    /// The login of a command line tool.
+    Cli(Tool),
+}
+
+impl Auth {
+    pub fn name(self) -> &'static str {
+        match self {
+            Auth::Token => "token",
+            Auth::Cli(t) => t.name(),
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Connect {
+    Ready,
+    /// The tool is not installed.
+    Missing(Tool),
+}
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Overview {
+    pub auth: Auth,
     pub accounts: Vec<Account>,
     pub account_id: String,
     pub sections: Vec<Section>,
     pub stats: Stats,
 }
 
+/// Where the resources come from: the REST API, or `cf` commands.
+enum Source {
+    Api(Client),
+    Cf(Cf),
+}
+
+impl Source {
+    fn section(&self, account: &str, kind: Kind) -> Section {
+        match self {
+            Source::Api(c) => c.section(account, kind),
+            Source::Cf(c) => c.section(account, kind),
+        }
+    }
+}
+
 #[derive(Clone)]
 pub struct Cloud {
     store: Arc<dyn TokenStore>,
     base: String,
+    /// Remembers a command line login; absent means the API token.
+    mode_file: PathBuf,
+    /// Looked up from the login shell the first time it is needed.
+    shell: Arc<OnceLock<Shell>>,
 }
 
 impl Default for Cloud {
     fn default() -> Self {
-        Cloud { store: Arc::new(Keychain), base: API_BASE.into() }
+        let dir = PathBuf::from(std::env::var("HOME").unwrap_or_default()).join(".config/ops-toolbox");
+        Cloud { store: Arc::new(Keychain), base: API_BASE.into(), mode_file: dir.join("cloudflare-auth"), shell: Arc::default() }
     }
 }
 
 impl Cloud {
-    pub fn with_parts(store: Arc<dyn TokenStore>, base: &str) -> Cloud {
-        Cloud { store, base: base.into() }
+    pub fn with_parts(store: Arc<dyn TokenStore>, base: &str, mode_file: PathBuf, shell: Shell) -> Cloud {
+        Cloud { store, base: base.into(), mode_file, shell: Arc::new(OnceLock::from(shell)) }
     }
 
-    fn client(&self) -> Result<Option<Client>, String> {
-        Ok(self.store.load()?.map(|t| Client::with_base(&self.base, &t)))
+    fn shell(&self) -> &Shell {
+        self.shell.get_or_init(|| Shell { path: login_shell_path(), cwd: std::env::temp_dir() })
+    }
+
+    pub fn auth(&self) -> Auth {
+        std::fs::read_to_string(&self.mode_file)
+            .ok()
+            .and_then(|s| Tool::from_name(s.trim()))
+            .map_or(Auth::Token, Auth::Cli)
+    }
+
+    fn set_auth(&self, auth: Auth) -> Result<(), String> {
+        match auth {
+            Auth::Cli(t) => ops_core::atomic_write(&self.mode_file, t.name()).map_err(|e| e.to_string()),
+            Auth::Token => match std::fs::remove_file(&self.mode_file) {
+                Err(e) if e.kind() != std::io::ErrorKind::NotFound => Err(e.to_string()),
+                _ => Ok(()),
+            },
+        }
     }
 
     /// Verify the token first; store it only if Cloudflare accepts it and it can see at least one account.
@@ -41,40 +106,95 @@ impl Cloud {
         if Client::with_base(&self.base, token).accounts()?.is_empty() {
             return Err(tr!("The token sees no account. Add Account → Account Settings → Read", "Token không thấy account nào. Thêm quyền Account → Account Settings → Read"));
         }
-        self.store.save(token)
+        self.store.save(token)?;
+        self.set_auth(Auth::Token)
     }
 
-    pub fn forget_token(&self) -> Result<(), String> {
-        self.store.delete()
+    /// Use the tool's login. An existing login is reused as is; the browser opens only when there is none.
+    pub fn connect(&self, tool: Tool, on_line: OnLine) -> Result<Connect, String> {
+        let shell = self.shell();
+        let Some(bin) = shell.find(tool.name()) else { return Ok(Connect::Missing(tool)) };
+        let logged_in = |bin: &str| match tool {
+            Tool::Wrangler => shell.wrangler_token(bin).map(drop),
+            Tool::Cf => shell.cf_accounts(bin).map(drop),
+        };
+        if logged_in(&bin).is_err() {
+            shell.login(tool, &bin, on_line)?;
+            logged_in(&bin)?;
+        }
+        self.set_auth(Auth::Cli(tool))?;
+        Ok(Connect::Ready)
     }
 
-    /// `None` = no token yet. An empty or unknown `account` falls back to the first one.
+    pub fn install(&self, tool: Tool, on_line: OnLine) -> Result<(), String> {
+        self.shell().install(tool, on_line)
+    }
+
+    /// Stop using Cloudflare here. A tool keeps its own login; only a saved token is deleted.
+    pub fn disconnect(&self) -> Result<(), String> {
+        match self.auth() {
+            Auth::Token => self.store.delete(),
+            Auth::Cli(_) => self.set_auth(Auth::Token),
+        }
+    }
+
+    /// `None` = nothing to connect with yet.
+    fn source(&self) -> Result<Option<Source>, String> {
+        let api = |token: String| Source::Api(Client::with_base(&self.base, &token));
+        match self.auth() {
+            Auth::Token => Ok(self.store.load()?.map(api)),
+            Auth::Cli(tool) => {
+                let shell = self.shell();
+                let bin = shell.find(tool.name()).ok_or_else(|| tr!("{} is not installed", "Chưa cài {}", tool.name()))?;
+                Ok(Some(match tool {
+                    Tool::Wrangler => api(shell.wrangler_token(&bin)?),
+                    Tool::Cf => Source::Cf(Cf { shell: shell.clone(), bin }),
+                }))
+            }
+        }
+    }
+
+    /// An empty or unknown `account` falls back to the first one.
     pub fn overview(&self, account: &str) -> Result<Option<Overview>, String> {
-        let Some(client) = self.client()? else { return Ok(None) };
-        let accounts = client.accounts()?;
+        let Some(source) = self.source()? else { return Ok(None) };
+        let accounts = match &source {
+            Source::Api(c) => c.accounts()?,
+            Source::Cf(c) => c.shell.cf_accounts(&c.bin)?,
+        };
         let id = accounts
             .iter()
             .find(|a| a.id == account)
             .or_else(|| accounts.first())
             .map(|a| a.id.clone())
-            .ok_or_else(|| tr!("The token sees no account", "Token không thấy account nào"))?;
+            .ok_or_else(|| tr!("This login sees no account", "Đăng nhập này không thấy account nào"))?;
         let sections: Vec<Section> = std::thread::scope(|s| {
-            let jobs: Vec<_> = Kind::ALL.iter().map(|&k| (k, s.spawn({ let (c, id) = (&client, &id); move || c.section(id, k) }))).collect();
+            let jobs: Vec<_> = Kind::ALL.iter().map(|&k| (k, s.spawn({ let (c, id) = (&source, &id); move || c.section(id, k) }))).collect();
             jobs.into_iter()
                 .map(|(kind, j)| j.join().unwrap_or(Section { kind, rows: Err(tr!("internal error", "lỗi nội bộ")) }))
                 .collect()
         });
-        let zones: Vec<String> = sections
-            .iter()
-            .filter(|s: &&Section| s.kind == Kind::Zones)
-            .flat_map(|s| s.rows.iter().flatten().map(|r| r.id.clone()))
-            .collect();
-        let stats = client.stats(&id, &zones);
-        Ok(Some(Overview { accounts, account_id: id, sections, stats }))
+        let stats = match &source {
+            Source::Api(c) => {
+                let zones: Vec<String> = sections
+                    .iter()
+                    .filter(|s| s.kind == Kind::Zones)
+                    .flat_map(|s| s.rows.iter().flatten().map(|r| r.id.clone()))
+                    .collect();
+                c.stats(&id, &zones)
+            }
+            Source::Cf(_) => {
+                let none = || tr!("cf has no analytics query. Charts need an API token or Wrangler", "cf không có lệnh lấy thống kê. Biểu đồ cần API token hoặc Wrangler");
+                Stats { workers: Err(none()), traffic: Err(none()), storage: Err(none()) }
+            }
+        };
+        Ok(Some(Overview { auth: self.auth(), accounts, account_id: id, sections, stats }))
     }
 
     pub fn dns(&self, zone: &str) -> Result<Vec<Row>, String> {
-        self.client()?.ok_or_else(|| tr!("No token yet", "Chưa có token"))?.dns_records(zone)
+        match self.source()?.ok_or_else(|| tr!("No token yet", "Chưa có token"))? {
+            Source::Api(c) => c.dns_records(zone),
+            Source::Cf(c) => c.dns_records(zone),
+        }
     }
 }
 
@@ -99,15 +219,48 @@ mod tests {
         }
     }
 
+    fn shell(d: &tempfile::TempDir) -> Shell {
+        Shell { path: format!("{}:/usr/bin:/bin", d.path().display()), cwd: d.path().into() }
+    }
+
+    #[test]
+    fn connects_with_an_existing_cli_login_without_logging_in_again() {
+        use std::os::unix::fs::PermissionsExt;
+        let d = tempfile::tempdir().unwrap();
+        let c = Cloud::with_parts(Arc::new(Mem::default()), "http://127.0.0.1:1", d.path().join("auth"), shell(&d));
+        let quiet: OnLine = Arc::new(|_| {});
+        assert_eq!(c.connect(Tool::Cf, quiet.clone()).unwrap(), Connect::Missing(Tool::Cf));
+        assert_eq!(c.auth(), Auth::Token);
+
+        let cf = d.path().join("cf");
+        let script = r#"#!/bin/sh
+case "$*" in
+  "auth whoami --json") echo '{"authenticated":true,"accounts":[{"id":"a1","name":"Me"}]}';;
+  "auth login") echo "must not be called" >&2; exit 1;;
+  *) echo '[]';;
+esac"#;
+        std::fs::write(&cf, script).unwrap();
+        std::fs::set_permissions(&cf, std::fs::Permissions::from_mode(0o755)).unwrap();
+        assert_eq!(c.connect(Tool::Cf, quiet).unwrap(), Connect::Ready);
+        let o = c.overview("").unwrap().unwrap();
+        assert_eq!((o.auth, o.account_id.as_str()), (Auth::Cli(Tool::Cf), "a1"));
+        assert!(o.stats.workers.is_err());
+
+        c.disconnect().unwrap();
+        assert_eq!(c.auth(), Auth::Token);
+        assert_eq!(c.overview("").unwrap(), None);
+    }
+
     #[test]
     fn without_token_nothing_is_called_and_bad_tokens_are_not_saved() {
         let mem = Arc::new(Mem::default());
         // Nothing listens on port 1: a network call would surface as an error instead of None.
-        let c = Cloud::with_parts(mem.clone(), "http://127.0.0.1:1");
+        let d = tempfile::tempdir().unwrap();
+        let c = Cloud::with_parts(mem.clone(), "http://127.0.0.1:1", d.path().join("auth"), shell(&d));
         assert_eq!(c.overview("").unwrap(), None);
         assert!(c.dns("z").unwrap_err().contains("No token"));
         assert!(c.save_token("short").unwrap_err().contains("look like"));
         assert!(c.save_token(&"a".repeat(40)).unwrap_err().contains("could not reach"));
-        assert_eq!(mem.load().unwrap(), None, "token chưa được xác nhận thì không lưu");
+        assert_eq!(mem.load().unwrap(), None, "an unverified token is not saved");
     }
 }

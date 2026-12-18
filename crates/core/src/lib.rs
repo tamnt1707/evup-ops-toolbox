@@ -56,32 +56,58 @@ pub fn tool_path() -> String {
 }
 
 pub fn run_cmd(program: &str, args: &[&str], timeout: Duration) -> Result<CmdOutput> {
-    use std::io::Read;
+    run_with(program, args, timeout, &[], None, None)
+}
+
+/// Called with each output line (stdout and stderr) while the command is still running.
+pub type OnLine = std::sync::Arc<dyn Fn(&str) + Send + Sync>;
+
+/// `run_cmd` with extra environment variables (which may override PATH), a working directory and live output.
+pub fn run_with(
+    program: &str,
+    args: &[&str],
+    timeout: Duration,
+    envs: &[(&str, &str)],
+    cwd: Option<&Path>,
+    on_line: Option<OnLine>,
+) -> Result<CmdOutput> {
+    use std::io::{BufRead, BufReader, Read};
     use std::process::{Command, Stdio};
     use std::time::Instant;
 
-    let mut child = Command::new(program)
+    let mut command = Command::new(program);
+    if let Some(dir) = cwd {
+        command.current_dir(dir);
+    }
+    let mut child = command
         .args(args)
         .env("PATH", tool_path())
+        .envs(envs.iter().copied())
         .stdin(Stdio::null())
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
         .spawn()
         .map_err(|e| Error::Command(format!("{program}: {e}")))?;
 
-    fn drain<R: Read + Send + 'static>(r: Option<R>) -> std::thread::JoinHandle<String> {
+    fn drain<R: Read + Send + 'static>(r: Option<R>, on_line: Option<OnLine>) -> std::thread::JoinHandle<String> {
         std::thread::spawn(move || {
-            let mut s = String::new();
-            if let Some(mut r) = r {
-                let mut buf = Vec::new();
-                let _ = r.read_to_end(&mut buf);
-                s = String::from_utf8_lossy(&buf).into_owned();
+            let mut out = String::new();
+            let Some(r) = r else { return out };
+            let mut reader = BufReader::new(r);
+            let mut line = Vec::new();
+            while reader.read_until(b'\n', &mut line).is_ok_and(|n| n > 0) {
+                let text = String::from_utf8_lossy(&line);
+                if let Some(f) = &on_line {
+                    f(text.trim_end());
+                }
+                out.push_str(&text);
+                line.clear();
             }
-            s
+            out
         })
     }
-    let out_h = drain(child.stdout.take());
-    let err_h = drain(child.stderr.take());
+    let out_h = drain(child.stdout.take(), on_line.clone());
+    let err_h = drain(child.stderr.take(), on_line);
 
     let start = Instant::now();
     let status = loop {

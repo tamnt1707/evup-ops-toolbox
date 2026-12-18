@@ -83,15 +83,15 @@ impl Kind {
     }
 }
 
-fn text(v: &Value, key: &str) -> String {
+pub(crate) fn text(v: &Value, key: &str) -> String {
     v.get(key).and_then(Value::as_str).unwrap_or("").to_string()
 }
 
-fn day(v: &Value, key: &str) -> String {
+pub(crate) fn day(v: &Value, key: &str) -> String {
     text(v, key).chars().take(10).collect()
 }
 
-fn row(kind: Kind, v: &Value) -> Row {
+pub(crate) fn row(kind: Kind, v: &Value) -> Row {
     let (id, title, detail) = match kind {
         Kind::Zones => {
             let plan = v.get("plan").map(|p| text(p, "name")).unwrap_or_default();
@@ -231,17 +231,16 @@ impl Client {
             401 | 403 => tr!("The token lacks the permission Zone → DNS → Read", "Token thiếu quyền Zone → DNS → Read"),
             _ => m,
         })?;
-        Ok(items
-            .iter()
-            .map(|v| {
-                let proxied = v.get("proxied").and_then(Value::as_bool) == Some(true);
-                Row {
-                    id: text(v, "id"),
-                    title: format!("{}  {}", text(v, "type"), text(v, "name")),
-                    detail: format!("{}{}", text(v, "content"), if proxied { "  ·  proxied" } else { "" }),
-                }
-            })
-            .collect())
+        Ok(items.iter().map(dns_row).collect())
+    }
+}
+
+pub(crate) fn dns_row(v: &Value) -> Row {
+    let proxied = v.get("proxied").and_then(Value::as_bool) == Some(true);
+    Row {
+        id: text(v, "id"),
+        title: format!("{}  {}", text(v, "type"), text(v, "name")),
+        detail: format!("{}{}", text(v, "content"), if proxied { "  ·  proxied" } else { "" }),
     }
 }
 
