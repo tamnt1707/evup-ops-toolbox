@@ -235,5 +235,5 @@ msgstr "Tunnel sẽ bị dừng (nếu đang chạy) và xoá khỏi danh sách.
 msgid "No data"
 msgstr "Chưa có dữ liệu"
 
-msgid "Resources"
-msgstr "Tài nguyên"
+msgid "Overview"
+msgstr "Tổng quan"

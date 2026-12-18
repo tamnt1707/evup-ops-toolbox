@@ -4,13 +4,6 @@ export struct CloudRow {
     detail: string,
 }
 
-export struct CloudSection {
-    title: string,
-    error: string,
-    zones: bool,
-    rows: [CloudRow],
-}
-
 export struct CloudTile {
     label: string,
     value: string,
@@ -32,6 +25,15 @@ export struct CloudChart {
     bad: bool, // drawn in the error colour
 }
 
+export struct CloudSection {
+    name: string, // tab label
+    title: string,
+    error: string,
+    zones: bool,
+    rows: [CloudRow],
+    charts: [CloudChart],
+}
+
 // State and actions of the Cloudflare page; Rust reads and writes through this global.
 export global CloudForm {
     in-out property <bool> connected;
@@ -43,6 +45,7 @@ export global CloudForm {
     in-out property <[CloudSection]> sections;
     in-out property <[CloudTile]> tiles;
     in-out property <[CloudChart]> charts;
+    in-out property <int> tab; // 0 overview, i + 1 = sections[i]
 
     in-out property <string> dns-title;
     in-out property <bool> dns-busy;

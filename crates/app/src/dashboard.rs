@@ -1,5 +1,5 @@
 //! Turns Cloudflare statistics into what the charts draw: labels, formatted values and bar ratios.
-use ops_cloudflare::{Day, Stats};
+use ops_cloudflare::{Day, Kind, Stats};
 use ops_core::tr;
 
 const TOP: usize = 6;
@@ -22,6 +22,8 @@ pub struct Tile {
 
 #[derive(Debug, Clone, PartialEq)]
 pub struct Chart {
+    /// The service tab this chart belongs to.
+    pub service: Kind,
     pub title: String,
     pub error: String,
     pub bars: Vec<Bar>,
@@ -80,12 +82,12 @@ fn series(days: &[Day], pick: fn(&Day) -> u64, format: fn(u64) -> String) -> Vec
     bars(days.iter().map(|d| (short_day(&d.date), pick(d))).collect(), format)
 }
 
-fn chart<T>(title: String, data: &Result<T, String>, horizontal: bool, bad: bool, make: impl FnOnce(&T) -> Vec<Bar>) -> Chart {
+fn chart<T>(service: Kind, title: String, data: &Result<T, String>, horizontal: bool, bad: bool, make: impl FnOnce(&T) -> Vec<Bar>) -> Chart {
     let (error, bars) = match data {
         Ok(d) => (String::new(), make(d)),
         Err(e) => (e.clone(), Vec::new()),
     };
-    Chart { title, error, bars, horizontal, bad }
+    Chart { service, title, error, bars, horizontal, bad }
 }
 
 fn tile(label: String, value: Option<String>, note: String) -> Tile {
@@ -126,22 +128,22 @@ pub fn tiles(stats: &Stats) -> Vec<Tile> {
 
 pub fn charts(stats: &Stats) -> Vec<Chart> {
     vec![
-        chart(tr!("Worker requests per day", "Request Workers mỗi ngày"), &stats.workers, false, false, |w| {
+        chart(Kind::Workers, tr!("Worker requests per day", "Request Workers mỗi ngày"), &stats.workers, false, false, |w| {
             series(&w.days, |d| d.requests, compact)
         }),
-        chart(tr!("Worker errors per day", "Lỗi Workers mỗi ngày"), &stats.workers, false, true, |w| {
+        chart(Kind::Workers, tr!("Worker errors per day", "Lỗi Workers mỗi ngày"), &stats.workers, false, true, |w| {
             series(&w.days, |d| d.second, compact)
         }),
-        chart(tr!("Domain requests per day", "Request tên miền mỗi ngày"), &stats.traffic, false, false, |t| {
+        chart(Kind::Zones, tr!("Domain requests per day", "Request tên miền mỗi ngày"), &stats.traffic, false, false, |t| {
             series(t, |d| d.requests, compact)
         }),
-        chart(tr!("Data served per day", "Dữ liệu đã gửi mỗi ngày"), &stats.traffic, false, false, |t| {
+        chart(Kind::Zones, tr!("Data served per day", "Dữ liệu đã gửi mỗi ngày"), &stats.traffic, false, false, |t| {
             series(t, |d| d.second, bytes)
         }),
-        chart(tr!("Busiest Workers", "Workers nhiều request nhất"), &stats.workers, true, false, |w| {
+        chart(Kind::Workers, tr!("Busiest Workers", "Workers nhiều request nhất"), &stats.workers, true, false, |w| {
             bars(w.top.iter().take(TOP).cloned().collect(), compact)
         }),
-        chart(tr!("Largest R2 buckets", "Bucket R2 lớn nhất"), &stats.storage, true, false, |s| {
+        chart(Kind::R2, tr!("Largest R2 buckets", "Bucket R2 lớn nhất"), &stats.storage, true, false, |s| {
             bars(s.iter().take(TOP).cloned().collect(), bytes)
         }),
     ]
@@ -170,6 +172,7 @@ mod tests {
         assert_eq!(c[0].bars[0], Bar { label: "17/12".into(), value: "5".into(), ratio: 0.5, peak: false });
         assert!(c[0].bars[1].peak && c[1].bars.iter().all(|b| b.ratio == 0.0 && !b.peak));
         assert_eq!(c[2].error, "no permission");
+        assert_eq!(c.iter().filter(|c| c.service == Kind::Workers).count(), 3);
         let t = tiles(&stats);
         assert_eq!((t[0].value.as_str(), t[2].value.as_str(), t[3].value.as_str()), ("15", "—", "0 B"));
     }

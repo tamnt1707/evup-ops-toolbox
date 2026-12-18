@@ -1,6 +1,6 @@
 import { ScrollView, LineEdit, ComboBox } from "std-widgets.slint";
 import { Theme } from "theme.slint";
-import { CloudForm, CloudRow } from "cloud_form.slint";
+import { CloudForm, CloudRow, CloudSection, CloudChart } from "cloud_form.slint";
 import { Btn, Card, PageHeader } from "components.slint";
 import { StatTile, ChartCard } from "cloud_charts.slint";
 
@@ -26,7 +26,47 @@ component Line inherits Rectangle {
     }
 }
 
+component Tab inherits Rectangle {
+    in property <string> text;
+    in property <bool> active;
+    callback clicked;
+    height: 28px;
+    HorizontalLayout {
+        padding-left: 8px;
+        padding-right: 8px;
+        Text {
+            text: root.text;
+            font-size: 12px;
+            font-weight: root.active ? 700 : 500;
+            color: root.active || ta.has-hover ? Theme.text : Theme.muted;
+            vertical-alignment: center;
+        }
+    }
+    Rectangle { y: parent.height - 2px; height: 2px; background: root.active ? Theme.accent : transparent; }
+    ta := TouchArea {
+        mouse-cursor: pointer;
+        clicked => { root.clicked(); }
+    }
+}
+
+// Charts two per row.
+component Charts inherits VerticalLayout {
+    in property <[CloudChart]> charts;
+    in property <length> column;
+    spacing: 10px;
+    for row in Math.ceil(root.charts.length / 2): HorizontalLayout {
+        spacing: 10px;
+        alignment: start;
+        ChartCard { data: root.charts[row * 2]; width: root.column; }
+        if row * 2 + 1 < root.charts.length: ChartCard { data: root.charts[row * 2 + 1]; width: root.column; }
+    }
+}
+
 export component CloudScreen inherits Rectangle {
+    // page padding, scrollbar gutter and the gap between the two columns
+    property <length> column: (root.width - 66px) / 2;
+    property <CloudSection> current: CloudForm.sections[CloudForm.tab - 1];
+
     VerticalLayout {
         padding: 20px;
         padding-top: 18px;
@@ -71,47 +111,45 @@ export component CloudScreen inherits Rectangle {
             Rectangle { horizontal-stretch: 0; }
             Btn { text: @tr("Remove token"); kind: 3; clicked => { CloudForm.forget-token(); } }
         }
-        if CloudForm.connected: ScrollView {
+        if CloudForm.connected: VerticalLayout {
             vertical-stretch: 1;
+            spacing: 10px;
             VerticalLayout {
-                spacing: 10px;
-                alignment: start;
-                padding-right: 12px;
                 HorizontalLayout {
-                    spacing: 10px;
-                    for t in CloudForm.tiles: StatTile { data: t; horizontal-stretch: 1; preferred-width: 0; }
+                    alignment: start;
+                    spacing: 2px;
+                    Tab { text: @tr("Overview"); active: CloudForm.tab == 0; clicked => { CloudForm.tab = 0; view.content-y = 0px; } }
+                    for s[i] in CloudForm.sections: Tab { text: s.name; active: CloudForm.tab == i + 1; clicked => { CloudForm.tab = i + 1; view.content-y = 0px; } }
                 }
-                for row in 3: HorizontalLayout {
-                    spacing: 10px;
-                    for col in 2: ChartCard {
-                        data: CloudForm.charts[row * 2 + col];
-                        width: (root.width - 66px) / 2; // page padding, scrollbar gutter and the gap
+                Rectangle { height: 1px; background: Theme.border; }
+            }
+            view := ScrollView {
+                vertical-stretch: 1;
+                VerticalLayout {
+                    alignment: start;
+                    padding-right: 12px;
+                    if CloudForm.tab == 0: VerticalLayout {
+                        spacing: 10px;
+                        HorizontalLayout {
+                            spacing: 10px;
+                            for t in CloudForm.tiles: StatTile { data: t; horizontal-stretch: 1; preferred-width: 0; }
+                        }
+                        Charts { charts: CloudForm.charts; column: root.column; }
                     }
-                }
-                Text { text: @tr("Resources"); font-size: 13px; font-weight: 700; color: Theme.text; }
-                HorizontalLayout {
-                    spacing: 10px;
-                    // two independent columns so a long list does not stretch its neighbour
-                    for col in 2: VerticalLayout {
-                        width: (root.width - 66px) / 2; // page padding, scrollbar gutter and the gap
-                        alignment: start;
-                        for s[i] in CloudForm.sections: Rectangle {
-                            visible: Math.mod(i, 2) == col;
-                            height: self.visible ? card.preferred-height + 10px : 0px;
-                            card := Card {
-                                y: 0;
-                                height: self.preferred-height;
-                                VerticalLayout {
-                                    padding: 12px;
-                                    spacing: 2px;
-                                    Text { text: s.title; font-size: 12px; font-weight: 700; color: Theme.text; }
-                                    if s.error != "": Text { text: s.error; font-size: 11px; color: Theme.bad; wrap: word-wrap; }
-                                    if s.error == "" && s.rows.length == 0: Text { text: @tr("None"); font-size: 11px; color: Theme.muted; }
-                                    for r in s.rows: Line {
-                                        data: r;
-                                        clickable: s.zones;
-                                        clicked => { CloudForm.open-zone(r.id, r.title); }
-                                    }
+                    if CloudForm.tab > 0: VerticalLayout {
+                        spacing: 10px;
+                        Charts { charts: root.current.charts; column: root.column; }
+                        Card {
+                            VerticalLayout {
+                                padding: 12px;
+                                spacing: 2px;
+                                Text { text: root.current.title; font-size: 12px; font-weight: 700; color: Theme.text; }
+                                if root.current.error != "": Text { text: root.current.error; font-size: 11px; color: Theme.bad; wrap: word-wrap; }
+                                if root.current.error == "" && root.current.rows.length == 0: Text { text: @tr("None"); font-size: 11px; color: Theme.muted; }
+                                for r in root.current.rows: Line {
+                                    data: r;
+                                    clickable: root.current.zones;
+                                    clicked => { CloudForm.open-zone(r.id, r.title); }
                                 }
                             }
                         }

@@ -20,7 +20,7 @@ A small native macOS app for everyday DevOps chores, written in Rust with [Slint
 
 **Cloudflare (read-only)**
 - Dashboard for the last 7 days: Worker requests and errors, domain traffic, R2 storage.
-- Lists domains and their DNS records, Workers, Pages, D1, R2, KV, Queues and Tunnels.
+- One tab per service (domains and their DNS records, Workers, Pages, D1, R2, KV, Queues, Tunnels), each with its charts.
 
 **Languages:** English (default) and Vietnamese, switched from the sidebar.
 

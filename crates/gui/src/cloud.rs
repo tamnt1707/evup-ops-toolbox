@@ -20,23 +20,19 @@ fn rows(v: Vec<Row>) -> ModelRc<CloudRow> {
     ModelRc::new(VecModel::from(v))
 }
 
+fn chart_model(c: dashboard::Chart) -> CloudChart {
+    let bars: Vec<CloudBar> =
+        c.bars.into_iter().map(|b| CloudBar { label: b.label.into(), value: b.value.into(), ratio: b.ratio, peak: b.peak }).collect();
+    CloudChart { title: c.title.into(), error: c.error.into(), bars: ModelRc::new(VecModel::from(bars)), horizontal: c.horizontal, bad: c.bad }
+}
+
 fn dashboard_models(ui: &AppWindow, stats: &ops_cloudflare::Stats) {
     let g = ui.global::<CloudForm>();
     let tiles: Vec<CloudTile> = dashboard::tiles(stats)
         .into_iter()
         .map(|t| CloudTile { label: t.label.into(), value: t.value.into(), note: t.note.into() })
         .collect();
-    let charts: Vec<CloudChart> = dashboard::charts(stats)
-        .into_iter()
-        .map(|c| {
-            let bars: Vec<CloudBar> = c
-                .bars
-                .into_iter()
-                .map(|b| CloudBar { label: b.label.into(), value: b.value.into(), ratio: b.ratio, peak: b.peak })
-                .collect();
-            CloudChart { title: c.title.into(), error: c.error.into(), bars: ModelRc::new(VecModel::from(bars)), horizontal: c.horizontal, bad: c.bad }
-        })
-        .collect();
+    let charts: Vec<CloudChart> = dashboard::charts(stats).into_iter().map(chart_model).collect();
     g.set_tiles(ModelRc::new(VecModel::from(tiles)));
     g.set_charts(ModelRc::new(VecModel::from(charts)));
 }
@@ -54,16 +50,25 @@ fn show(ui: &AppWindow, o: Option<Overview>) {
     g.set_accounts(ModelRc::new(VecModel::from(names)));
     g.set_account_index(index as i32);
     dashboard_models(ui, &o.stats);
+    let charts = dashboard::charts(&o.stats);
     let sections: Vec<CloudSection> = o
         .sections
         .into_iter()
         .map(|s| {
             let zones = s.kind == Kind::Zones;
+            let own: Vec<CloudChart> = charts.iter().filter(|c| c.service == s.kind).cloned().map(chart_model).collect();
             let (title, error, list) = match s.rows {
                 Ok(list) => (format!("{}  ·  {}", s.kind.title(), list.len()), String::new(), list),
                 Err(e) => (s.kind.title().to_string(), e, Vec::new()),
             };
-            CloudSection { title: title.into(), error: error.into(), zones, rows: rows(list) }
+            CloudSection {
+                name: s.kind.title().into(),
+                title: title.into(),
+                error: error.into(),
+                zones,
+                rows: rows(list),
+                charts: ModelRc::new(VecModel::from(own)),
+            }
         })
         .collect();
     g.set_sections(ModelRc::new(VecModel::from(sections)));
