@@ -27,6 +27,8 @@ A small native app for macOS and Linux for everyday DevOps chores, written in Ru
 
 **Languages:** English (default) and Vietnamese, switched from the sidebar.
 
+**Theme:** follows the system, or light or dark, picked next to the language.
+
 ## Install
 
 Download from [Releases](https://github.com/tamnt1707/evup-ops-toolbox/releases); there is no installer. Versions follow [Semantic Versioning](https://semver.org).
@@ -146,7 +148,7 @@ These logins can also write to your account. The app only reads with them.
 |------|--------|
 | `~/.aws/config`, `~/.aws/credentials` | read; written only when you add, rename or delete a profile |
 | kubeconfig (`$KUBECONFIG` or `~/.kube/config`) | read; `current-context` written when you set a default |
-| `~/.config/ops-toolbox/` | env file, saved tunnels, UI language |
+| `~/.config/ops-toolbox/` | env file, saved tunnels, UI language, theme |
 | Keychain | the Cloudflare token |
 | `wrangler` / `cf` | only when you connect with them: `list` commands, `auth` token/status/login |
 

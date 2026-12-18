@@ -196,6 +196,8 @@ export component Select inherits Rectangle {
     in property <[string]> model;
     in-out property <int> current-index;
     callback selected();
+    // for a box at the bottom of the window
+    in property <bool> opens-up;
 
     private property <length> row-height: 28px;
     private property <length> list-height: min(root.model.length * row-height, 9 * row-height);
@@ -259,7 +261,7 @@ export component Select inherits Rectangle {
 
     popup := PopupWindow {
         x: 0;
-        y: root.height + 4px;
+        y: root.opens-up ? -self.height - 4px : root.height + 4px;
         width: root.width;
         height: root.list-height + 8px;
         close-policy: close-on-click;

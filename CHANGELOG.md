@@ -6,9 +6,14 @@ All notable changes to this project are written here. The format follows
 
 ## [Unreleased]
 
+### Added
+
+- A theme switch next to the language: follow the system, light or dark.
+
 ### Changed
 
 - Select boxes follow the look of the app instead of the system style, in light and dark.
+- The language is picked from a list.
 
 ## [0.3.0] - 2026-12-18
 

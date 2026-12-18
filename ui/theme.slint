@@ -1,7 +1,10 @@
 import { Palette } from "std-widgets.slint";
 
 export global Theme {
-    out property <bool> dark: Palette.color-scheme == ColorScheme.dark;
+    // Read from the palette's own background: that stays right whether the scheme is
+    // forced or follows the system.
+    private property <color> system-bg: Palette.background;
+    out property <bool> dark: system-bg.red + system-bg.green + system-bg.blue < 384;
 
     out property <color> bg: dark ? #1b1c20 : #ffffff;
     out property <color> sidebar: dark ? #222328 : #f4f5f7;
@@ -25,6 +28,15 @@ export global Theme {
     out property <color> btn-disabled: dark ? #2b2d33 : #eceef2;
 
     out property <length> radius: 10px;
+}
+
+// The chosen theme; Rust restores and persists it.
+export global AppTheme {
+    in-out property <int> mode; // 0 system, 1 light, 2 dark
+    callback choose(int);
+    public function apply() {
+        Palette.color-scheme = root.mode == 1 ? ColorScheme.light : (root.mode == 2 ? ColorScheme.dark : ColorScheme.unknown);
+    }
 }
 
 export struct ProfileRow {

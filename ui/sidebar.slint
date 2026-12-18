@@ -1,6 +1,6 @@
-import { Theme } from "theme.slint";
+import { Theme, AppTheme } from "theme.slint";
 import { AppLang } from "app_lang.slint";
-import { Btn } from "components.slint";
+import { Select } from "components.slint";
 
 component Item inherits Rectangle {
     in property <string> label;
@@ -49,11 +49,23 @@ export component Sidebar inherits Rectangle {
         Item { label: "Kubernetes"; active: root.page == 1; clicked => { root.page = 1; } }
         Item { label: "Cloudflare"; active: root.page == 2; clicked => { root.page = 2; } }
         Rectangle { vertical-stretch: 1; }
-        HorizontalLayout {
+        VerticalLayout {
             spacing: 6px;
-            alignment: start;
-            Btn { text: "English"; kind: AppLang.code == "en" ? 1 : 0; clicked => { AppLang.choose("en"); } }
-            Btn { text: "Tiếng Việt"; kind: AppLang.code == "vi" ? 1 : 0; clicked => { AppLang.choose("vi"); } }
+            Select {
+                opens-up: true;
+                model: [@tr("System theme"), @tr("Light theme"), @tr("Dark theme")];
+                current-index <=> AppTheme.mode;
+                selected => {
+                    AppTheme.apply();
+                    AppTheme.choose(AppTheme.mode);
+                }
+            }
+            Select {
+                opens-up: true;
+                model: ["English", "Tiếng Việt"];
+                current-index: AppLang.code == "vi" ? 1 : 0;
+                selected => { AppLang.choose(self.current-index == 1 ? "vi" : "en"); }
+            }
         }
     }
 }

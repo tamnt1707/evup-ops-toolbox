@@ -6,6 +6,7 @@ pub mod discover;
 pub mod lang;
 pub mod envfile;
 pub mod state;
+pub mod theme;
 
 pub use controller::Controller;
 pub use state::{AppState, Paths};

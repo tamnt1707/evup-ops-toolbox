@@ -5,6 +5,7 @@ use slint::{ComponentHandle, ModelRc, SharedString, VecModel};
 
 mod cloud;
 mod language;
+mod theme;
 mod profiles;
 mod tunnels;
 use std::time::Duration;
@@ -144,6 +145,7 @@ fn main() -> Result<(), slint::PlatformError> {
     profiles::wire(&ui, &ctl);
     cloud::wire(&ui);
     language::wire(&ui, &ctl, hint.clone());
+    theme::wire(&ui);
     tunnels::wire(&ui, &ctl);
 
     // Initial load + 60s tick (only checks the selected profile if it is auto-checkable).
