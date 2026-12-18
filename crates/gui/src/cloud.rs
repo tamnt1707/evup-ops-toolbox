@@ -1,5 +1,5 @@
 //! Cloudflare page: connects `CloudForm` (Slint global) to `ops_app::cloud`. Network calls run on background threads.
-use crate::{AppWindow, CloudBar, CloudChart, CloudForm, CloudRow, CloudSection, CloudTile};
+use crate::{AppWindow, CloudBar, CloudChart, CloudForm, CloudMeter, CloudRow, CloudSection, CloudTile};
 use ops_app::cloud::{Cloud, Connect, Page};
 use ops_app::dashboard;
 use ops_cloudflare::{Kind, Row, Tool};
@@ -29,6 +29,7 @@ fn chart_model(c: dashboard::Chart) -> CloudChart {
 
 /// Empty every tab, so each is fetched again when opened.
 fn reset(ui: &AppWindow) {
+    ui.global::<CloudForm>().set_plan_title("".into());
     let g = ui.global::<CloudForm>();
     let sections: Vec<CloudSection> = Kind::ALL
         .iter()
@@ -61,6 +62,17 @@ fn show(ui: &AppWindow, page: Option<Page>) {
     let charts = dashboard::charts(&page.stats);
     match page.section {
         None => {
+            let plan = page.plan.as_ref().map(dashboard::plan_view).unwrap_or_default();
+            g.set_plan_title(plan.title.into());
+            g.set_plan_period(plan.period.into());
+            g.set_plan_other(plan.other.into());
+            g.set_plan_error(plan.error.into());
+            let meters: Vec<CloudMeter> = plan
+                .meters
+                .into_iter()
+                .map(|m| CloudMeter { label: m.label.into(), value: m.value.into(), ratio: m.ratio, level: m.level })
+                .collect();
+            g.set_plan_meters(ModelRc::new(VecModel::from(meters)));
             let tiles: Vec<CloudTile> = dashboard::tiles(&page.stats)
                 .into_iter()
                 .map(|t| CloudTile { label: t.label.into(), value: t.value.into(), note: t.note.into() })

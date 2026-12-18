@@ -17,6 +17,13 @@ export struct CloudBar {
     peak: bool,
 }
 
+export struct CloudMeter {
+    label: string,
+    value: string,
+    ratio: float, // 0..1
+    level: int, // 0 fine, 1 close, 2 nearly used up
+}
+
 export struct CloudChart {
     title: string,
     error: string,
@@ -52,6 +59,13 @@ export global CloudForm {
     in-out property <string> auth; // "token", "wrangler" or "cf"
     in-out property <string> cli-missing; // tool to install, "" if none
     in-out property <string> cli-log; // output of a running login or install
+
+    // Plan and included amounts, on the overview; empty title = not shown.
+    in-out property <string> plan-title;
+    in-out property <string> plan-period;
+    in-out property <string> plan-other;
+    in-out property <string> plan-error;
+    in-out property <[CloudMeter]> plan-meters;
 
     // The panel about one resource; empty title = closed.
     in-out property <string> detail-title;

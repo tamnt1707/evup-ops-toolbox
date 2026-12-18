@@ -62,7 +62,7 @@ pub struct Stats {
 }
 
 /// "YYYY-MM-DD" for a day number counted from 1970-01-01 (civil-from-days algorithm).
-fn date(days: u64) -> String {
+pub(crate) fn date(days: u64) -> String {
     let z = days as i64 + 719_468;
     let era = z / 146_097;
     let doe = z - era * 146_097;
@@ -244,7 +244,7 @@ const STORAGE_SQL: &str = "SELECT bucketName, toDate(usageReportTimestamp) AS da
      FROM states.r2CombinedStorage GROUP BY bucketName, day ORDER BY day LIMIT 10000";
 
 /// SQL numbers may arrive as integers, floats or strings.
-fn count(v: &Value, key: &str) -> u64 {
+pub(crate) fn count(v: &Value, key: &str) -> u64 {
     let Some(n) = v.get(key) else { return 0 };
     n.as_u64().or_else(|| n.as_f64().map(|f| f as u64)).or_else(|| n.as_str().and_then(|s| s.parse().ok())).unwrap_or(0)
 }

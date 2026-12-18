@@ -151,6 +151,38 @@ export component CloudScreen inherits Rectangle {
                             spacing: 10px;
                             for t in CloudForm.tiles: StatTile { data: t; horizontal-stretch: 1; preferred-width: 0; }
                         }
+                        if CloudForm.plan-title != "": Card {
+                            VerticalLayout {
+                                padding: 12px;
+                                spacing: 8px;
+                                VerticalLayout {
+                                    spacing: 2px;
+                                    Text { text: CloudForm.plan-title; font-size: 13px; font-weight: 700; color: Theme.text; }
+                                    if CloudForm.plan-period != "": Text { text: CloudForm.plan-period; font-size: 11px; color: Theme.muted; }
+                                }
+                                for m in CloudForm.plan-meters: VerticalLayout {
+                                    spacing: 3px;
+                                    HorizontalLayout {
+                                        Text { text: m.label; font-size: 12px; color: Theme.text; horizontal-stretch: 1; overflow: elide; }
+                                        Text { text: m.value; font-size: 11px; color: Theme.muted; }
+                                    }
+                                    Rectangle {
+                                        height: 6px;
+                                        border-radius: 3px;
+                                        background: Theme.hover;
+                                        Rectangle {
+                                            x: 0;
+                                            // A trace of use stays visible.
+                                            width: m.ratio > 0 ? max(4px, parent.width * m.ratio) : 0px;
+                                            border-radius: 3px;
+                                            background: m.level == 2 ? Theme.bad : (m.level == 1 ? Theme.warn : Theme.accent);
+                                        }
+                                    }
+                                }
+                                if CloudForm.plan-other != "": Text { text: CloudForm.plan-other; font-size: 11px; color: Theme.muted; wrap: word-wrap; }
+                                if CloudForm.plan-error != "": Text { text: CloudForm.plan-error; font-size: 11px; color: Theme.bad; wrap: word-wrap; }
+                            }
+                        }
                         Charts { charts: CloudForm.charts; column: root.column; }
                     }
                     if CloudForm.tab > 0: VerticalLayout {

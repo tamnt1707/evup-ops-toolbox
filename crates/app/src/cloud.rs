@@ -1,6 +1,6 @@
 //! Cloudflare page: token in the Keychain + API reads. Every function blocks; call from a background thread.
 use ops_core::tr;
-use ops_cloudflare::{login_shell_path, valid_token, Account, Cf, Client, Day, Kind, Row, Section, Shell, Stats, SystemStore, TokenStore, Tool, Workers, API_BASE};
+use ops_cloudflare::{login_shell_path, valid_token, Account, Cf, Client, Day, Kind, Row, Section, Shell, Stats, SystemStore, TokenStore, Tool, Workers, API_BASE, PlanUsage};
 use ops_core::OnLine;
 use crate::dashboard::{self, Chart};
 use std::collections::{BTreeMap, HashMap};
@@ -43,6 +43,8 @@ pub struct Page {
     pub section: Option<Section>,
     /// Only the parts this tab draws are filled in; the rest stay empty.
     pub stats: Stats,
+    /// Plan and quotas, on the overview with the `cf` login.
+    pub plan: Option<Result<PlanUsage, String>>,
 }
 
 /// What has been fetched for the current account. Failures are not kept, so they are retried.
@@ -54,6 +56,7 @@ struct Cache {
     workers: Option<Workers>,
     traffic: Option<Vec<Day>>,
     storage: Option<Vec<(String, u64)>>,
+    plan: Option<PlanUsage>,
 }
 
 /// Everything known about one resource.
@@ -254,7 +257,9 @@ impl Cloud {
         let section = tab.map(|kind| self.section(&source, &id, kind));
         let wants = |k: Kind| tab.is_none() || tab == Some(k);
         let mut stats = Stats { workers: Ok(Workers { days: Vec::new(), top: Vec::new() }), traffic: Ok(Vec::new()), storage: Ok(Vec::new()) };
+        let mut plan = None;
         std::thread::scope(|s| {
+            let p = tab.is_none().then(|| s.spawn(|| self.plan(&source, &id)));
             let w = wants(Kind::Workers).then(|| s.spawn(|| self.workers(&source, &id)));
             let t = wants(Kind::Zones).then(|| s.spawn(|| self.traffic(&source, &id)));
             if wants(Kind::R2) {
@@ -267,8 +272,11 @@ impl Cloud {
             if let Some(t) = t {
                 stats.traffic = t.join().unwrap_or_else(|_| Err(lost()));
             }
+            if let Some(p) = p {
+                plan = p.join().unwrap_or_else(|_| Some(Err(lost())));
+            }
         });
-        Ok(Some(Page { auth: self.auth(), accounts, account_id: id, tab, section, stats }))
+        Ok(Some(Page { auth: self.auth(), accounts, account_id: id, tab, section, stats, plan }))
     }
 
     // Each of these answers from the cache when it can; the lock is not held while fetching.
@@ -314,6 +322,11 @@ impl Cloud {
             Source::Api(c) => c.storage_stats(account),
             Source::Cf(c) => c.storage_stats(account),
         })
+    }
+
+    fn plan(&self, source: &Source, account: &str) -> Option<Result<PlanUsage, String>> {
+        let Source::Cf(cf) = source else { return None };
+        Some(self.part(account, |c| &mut c.plan, || cf.plan_usage(account)))
     }
 
     fn part<T: Clone>(
@@ -428,6 +441,7 @@ case "$*" in
   "auth whoami") echo '{"authenticated":true,"accounts":[{"id":"a1","name":"Me"}]}';;
   "auth login") echo "must not be called" >&2; exit 1;;
   analytics*) echo sql >> calls; echo '{"data":[]}';;
+  "accounts subscriptions get") echo plan >> calls; echo '[]';;
   *) echo "$1" >> calls; echo '[]';;
 esac"#;
         std::fs::write(&cf, script).unwrap();
@@ -442,7 +456,7 @@ esac"#;
         };
         let o = c.load("", None).unwrap().unwrap();
         assert_eq!((o.auth, o.account_id.as_str(), o.section), (Auth::Cli(Tool::Cf), "a1", None));
-        assert_eq!(calls(), ["sql", "sql", "sql"]);
+        assert_eq!(calls(), ["plan", "sql", "sql", "sql", "sql", "sql", "sql", "sql"]);
         // A service tab lists only that service, and reuses statistics already fetched.
         assert!(c.load("a1", Some(Kind::D1)).unwrap().unwrap().section.is_some());
         assert_eq!(calls(), ["d1"]);

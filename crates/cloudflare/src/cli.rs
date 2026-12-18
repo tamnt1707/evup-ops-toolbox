@@ -8,7 +8,7 @@ use serde_json::Value;
 use std::path::PathBuf;
 use std::time::Duration;
 
-const LIST_TIMEOUT: Duration = Duration::from_secs(60);
+pub(crate) const LIST_TIMEOUT: Duration = Duration::from_secs(60);
 const LOGIN_TIMEOUT: Duration = Duration::from_secs(300);
 const INSTALL_TIMEOUT: Duration = Duration::from_secs(600);
 const MAX_PAGES: u64 = 20;
@@ -67,7 +67,7 @@ impl Shell {
         found.contains('/').then_some(found)
     }
 
-    fn run(&self, bin: &str, args: &[&str], timeout: Duration, account: Option<&str>, on_line: Option<OnLine>) -> Result<CmdOutput, String> {
+    pub(crate) fn run(&self, bin: &str, args: &[&str], timeout: Duration, account: Option<&str>, on_line: Option<OnLine>) -> Result<CmdOutput, String> {
         let mut envs = vec![("PATH", self.path.as_str())];
         if let Some(a) = account {
             envs.push(("CLOUDFLARE_ACCOUNT_ID", a));
@@ -125,13 +125,13 @@ impl Shell {
 }
 
 /// The JSON value in a tool's stdout, skipping any banner printed before it.
-fn json_in(out: &str) -> Option<Value> {
+pub(crate) fn json_in(out: &str) -> Option<Value> {
     let start = out.find(['{', '['])?;
     serde_json::Deserializer::from_str(&out[start..]).into_iter::<Value>().next()?.ok()
 }
 
 /// The error message in stderr: `cf` draws a box, or puts a JSON record on the last line.
-fn last_line(stderr: &str) -> String {
+pub(crate) fn last_line(stderr: &str) -> String {
     let boxed: Vec<&str> = stderr.lines().filter_map(|l| l.trim().strip_prefix('│')).map(str::trim).filter(|l| !l.is_empty()).collect();
     if !boxed.is_empty() {
         return boxed.join(" ").chars().take(200).collect();

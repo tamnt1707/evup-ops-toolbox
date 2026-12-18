@@ -1,5 +1,5 @@
 //! Turns Cloudflare statistics into what the charts draw: labels, formatted values and bar ratios.
-use ops_cloudflare::{Day, Kind, Metric, Series, Stats, Usage};
+use ops_cloudflare::{Day, Kind, Limit, Metric, Plan, PlanUsage, Series, Stats, Usage};
 use ops_core::tr;
 
 const TOP: usize = 6;
@@ -126,6 +126,84 @@ pub fn tiles(stats: &Stats) -> Vec<Tile> {
     ]
 }
 
+/// One included amount and how far it is used.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Meter {
+    pub label: String,
+    pub value: String,
+    /// 0..1, capped.
+    pub ratio: f32,
+    /// 0 fine, 1 close (70%), 2 nearly or fully used (90%).
+    pub level: i32,
+}
+
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct PlanView {
+    pub title: String,
+    pub period: String,
+    pub meters: Vec<Meter>,
+    /// The other subscriptions.
+    pub other: String,
+    pub error: String,
+}
+
+pub fn plan_view(plan: &Result<PlanUsage, String>) -> PlanView {
+    let usage = match plan {
+        Ok(u) => u,
+        Err(e) => return PlanView { title: tr!("Plan", "Gói dịch vụ"), error: e.clone(), ..PlanView::default() },
+    };
+    let price = |s: &ops_cloudflare::Subscription| {
+        if s.price.is_empty() || s.price == "0" {
+            return String::new();
+        }
+        let every = match s.frequency.as_str() {
+            "monthly" => tr!("month", "tháng"),
+            "yearly" => tr!("year", "năm"),
+            other => other.to_string(),
+        };
+        format!("  ·  {} {}/{every}", s.price, s.currency)
+    };
+    let workers = usage.subscriptions.iter().find(|s| s.name.starts_with("Workers"));
+    let title = workers.map_or_else(|| "Workers Free".to_string(), |s| format!("{}{}", s.name, price(s)));
+    let period = match usage.plan {
+        Plan::Paid => {
+            let end = workers.map(|s| s.end.clone()).unwrap_or_default();
+            tr!("Used since {} · period ends {end}", "Đã dùng từ {} · chu kỳ kết thúc {end}", short_day(&usage.since))
+        }
+        Plan::Free => tr!("Used today · limits reset daily at 00:00 UTC", "Đã dùng hôm nay · hạn mức đặt lại lúc 00:00 UTC"),
+        Plan::Other => tr!("The limits of this plan are not published", "Hạn mức của gói này không được công bố"),
+    };
+    let meters = usage
+        .quotas
+        .iter()
+        .map(|q| {
+            let label = match q.limit {
+                Limit::WorkerRequests => tr!("Workers requests", "Request Workers"),
+                Limit::WorkerCpuMs => tr!("Workers CPU time (ms)", "Thời gian CPU Workers (ms)"),
+                Limit::D1RowsRead => tr!("D1 rows read", "Dòng D1 đọc"),
+                Limit::D1RowsWritten => tr!("D1 rows written", "Dòng D1 ghi"),
+                Limit::DurableObjectRequests => tr!("Durable Objects requests", "Request Durable Objects"),
+                Limit::KvReads => tr!("KV reads", "Lượt đọc KV"),
+                Limit::KvWrites => tr!("KV writes", "Lượt ghi KV"),
+                Limit::KvDeletes => tr!("KV deletes", "Lượt xoá KV"),
+                Limit::KvLists => tr!("KV lists", "Lượt liệt kê KV"),
+            };
+            let ratio = q.used as f64 / q.included.max(1) as f64;
+            let percent = match ratio * 100.0 {
+                p if p == 0.0 => "0%".to_string(),
+                p if p < 0.1 => "<0.1%".to_string(),
+                p => format!("{p:.1}%"),
+            };
+            let level = if ratio >= 0.9 { 2 } else { i32::from(ratio >= 0.7) };
+            let value = format!("{} / {}  ·  {percent}", compact(q.used), compact(q.included));
+            Meter { label, value, ratio: ratio.min(1.0) as f32, level }
+        })
+        .collect();
+    let other: Vec<String> = usage.subscriptions.iter().filter(|s| !s.name.starts_with("Workers")).map(|s| format!("{}{}", s.name, price(s))).collect();
+    let other = if other.is_empty() { String::new() } else { tr!("Also subscribed: {}", "Gói khác: {}", other.join(", ")) };
+    PlanView { title, period, meters, other, error: usage.errors.join("\n") }
+}
+
 /// Column charts of one resource.
 pub fn usage_charts(kind: Kind, usage: &Usage) -> Vec<Chart> {
     usage
@@ -192,6 +270,18 @@ pub fn charts(stats: &Stats) -> Vec<Chart> {
 mod tests {
     use super::*;
     use ops_cloudflare::Workers;
+
+    #[test]
+    fn plan_meters_warn_as_they_fill() {
+        use ops_cloudflare::Quota;
+        let quota = |used| Quota { limit: Limit::WorkerRequests, used, included: 1000 };
+        let usage = PlanUsage { plan: Plan::Free, subscriptions: Vec::new(), since: "2026-12-18".into(), quotas: [0, 700, 1500].map(quota).to_vec(), errors: Vec::new() };
+        let view = plan_view(&Ok(usage));
+        assert_eq!(view.title, "Workers Free");
+        assert_eq!(view.meters.iter().map(|m| (m.level, m.ratio)).collect::<Vec<_>>(), [(0, 0.0), (1, 0.7), (2, 1.0)]);
+        assert_eq!(view.meters[2].value, "1.5K / 1K  ·  150.0%");
+        assert_eq!(plan_view(&Err("denied".into())).error, "denied");
+    }
 
     #[test]
     fn fields_are_readable() {
