@@ -6,6 +6,10 @@ All notable changes to this project are written here. The format follows
 
 ## [Unreleased]
 
+### Fixed
+
+- The Cloudflare connect form no longer says `cf` cannot list tunnels, and names the Billing permission the plan card needs.
+
 ## [0.2.0] - 2026-12-18
 
 ### Added

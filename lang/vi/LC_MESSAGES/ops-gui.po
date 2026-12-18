@@ -106,8 +106,8 @@ msgstr "Không có"
 msgid "Close"
 msgstr "Đóng"
 
-msgid "Create a Custom Token with these Read permissions:\n• Account: Account Settings, Workers Scripts, Cloudflare Pages, D1, Workers R2 Storage, Workers KV Storage, Queues, Cloudflare Tunnel, Account Analytics\n• Zone: Zone, DNS, Analytics\nDo not use the Global API Key. Do not grant Edit."
-msgstr "Tạo Custom Token với các quyền Read:\n• Account: Account Settings, Workers Scripts, Cloudflare Pages, D1, Workers R2 Storage, Workers KV Storage, Queues, Cloudflare Tunnel, Account Analytics\n• Zone: Zone, DNS, Analytics\nKhông dùng Global API Key. Đừng cấp quyền Edit."
+msgid "Create a Custom Token with these Read permissions:\n• Account: Account Settings, Billing, Workers Scripts, Cloudflare Pages, D1, Workers R2 Storage, Workers KV Storage, Queues, Cloudflare Tunnel, Account Analytics\n• Zone: Zone, DNS, Analytics\nDo not use the Global API Key. Do not grant Edit."
+msgstr "Tạo Custom Token với các quyền Read:\n• Account: Account Settings, Billing, Workers Scripts, Cloudflare Pages, D1, Workers R2 Storage, Workers KV Storage, Queues, Cloudflare Tunnel, Account Analytics\n• Zone: Zone, DNS, Analytics\nKhông dùng Global API Key. Đừng cấp quyền Edit."
 
 msgid "Logged in"
 msgstr "Đã đăng nhập"
@@ -247,8 +247,8 @@ msgstr "{0} tunnel · kubectl port-forward"
 msgid "Or use a command line login"
 msgstr "Hoặc dùng đăng nhập của công cụ dòng lệnh"
 
-msgid "An existing login is reused; otherwise your browser opens. The app only reads, but these logins can also write.\nCharts and lists show what the login is allowed to read. The new Cloudflare CLI (cf) cannot list tunnels."
-msgstr "Đã đăng nhập sẵn thì dùng luôn, chưa thì trình duyệt sẽ mở. App chỉ đọc, nhưng các đăng nhập này có cả quyền ghi.\nBiểu đồ và danh sách hiện theo quyền của đăng nhập. Cloudflare CLI mới (cf) không liệt kê được tunnel."
+msgid "An existing login is reused; otherwise your browser opens. The app only reads, but these logins can also write.\nCharts and lists show what the login is allowed to read."
+msgstr "Đã đăng nhập sẵn thì dùng luôn, chưa thì trình duyệt sẽ mở. App chỉ đọc, nhưng các đăng nhập này có cả quyền ghi.\nBiểu đồ và danh sách hiện theo quyền của đăng nhập."
 
 msgid "Connect with Wrangler"
 msgstr "Kết nối bằng Wrangler"
