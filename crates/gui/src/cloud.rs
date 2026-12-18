@@ -1,7 +1,7 @@
 //! Cloudflare page: connects `CloudForm` (Slint global) to `ops_app::cloud`. Network calls run on background threads.
 use crate::{AppWindow, CloudBar, CloudChart, CloudForm, CloudMeter, CloudRow, CloudSection, CloudTile};
 use ops_app::cloud::{Cloud, Connect, Page};
-use ops_app::dashboard;
+use ops_app::dashboard::{self, Shape};
 use ops_cloudflare::{Kind, Row, Tool};
 use ops_core::OnLine;
 use slint::{ComponentHandle, Model, ModelRc, SharedString, VecModel};
@@ -21,10 +21,42 @@ fn rows(v: Vec<Row>) -> ModelRc<CloudRow> {
     ModelRc::new(VecModel::from(v))
 }
 
+fn meters(list: Vec<dashboard::Meter>) -> ModelRc<CloudMeter> {
+    let list: Vec<CloudMeter> = list.into_iter().map(|m| CloudMeter { label: m.label.into(), value: m.value.into(), ratio: m.ratio, level: m.level }).collect();
+    ModelRc::new(VecModel::from(list))
+}
+
 fn chart_model(c: dashboard::Chart) -> CloudChart {
-    let bars: Vec<CloudBar> =
-        c.bars.into_iter().map(|b| CloudBar { label: b.label.into(), value: b.value.into(), ratio: b.ratio, peak: b.peak }).collect();
-    CloudChart { title: c.title.into(), error: c.error.into(), bars: ModelRc::new(VecModel::from(bars)), horizontal: c.horizontal, bad: c.bad }
+    let bars: Vec<CloudBar> = c
+        .bars
+        .into_iter()
+        .map(|b| CloudBar {
+            label: b.label.into(),
+            value: b.value.into(),
+            ratio: b.ratio,
+            peak: b.peak,
+            slot: b.slot,
+            share: b.share,
+            start: b.start,
+            path: b.path.into(),
+        })
+        .collect();
+    CloudChart {
+        title: c.title.into(),
+        error: c.error.into(),
+        bars: ModelRc::new(VecModel::from(bars)),
+        shape: match c.shape {
+            Shape::Columns => 0,
+            Shape::Bars => 1,
+            Shape::Area => 2,
+            Shape::Donut => 3,
+            Shape::Stack => 4,
+        },
+        bad: c.bad,
+        line: c.line.into(),
+        area: c.area.into(),
+        total: c.total.into(),
+    }
 }
 
 /// Empty every tab, so each is fetched again when opened.
@@ -67,12 +99,7 @@ fn show(ui: &AppWindow, page: Option<Page>) {
             g.set_plan_period(plan.period.into());
             g.set_plan_other(plan.other.into());
             g.set_plan_error(plan.error.into());
-            let meters: Vec<CloudMeter> = plan
-                .meters
-                .into_iter()
-                .map(|m| CloudMeter { label: m.label.into(), value: m.value.into(), ratio: m.ratio, level: m.level })
-                .collect();
-            g.set_plan_meters(ModelRc::new(VecModel::from(meters)));
+            g.set_plan_meters(meters(plan.meters));
             let tiles: Vec<CloudTile> = dashboard::tiles(&page.stats)
                 .into_iter()
                 .map(|t| CloudTile { label: t.label.into(), value: t.value.into(), note: t.note.into() })
@@ -82,7 +109,8 @@ fn show(ui: &AppWindow, page: Option<Page>) {
             g.set_overview_loaded(true);
         }
         Some(s) => {
-            let own: Vec<CloudChart> = charts.into_iter().filter(|c| c.service == s.kind).map(chart_model).collect();
+            let compared = dashboard::tab_charts(s.kind, s.rows.as_deref().unwrap_or(&[]), &page.rankings);
+            let own: Vec<CloudChart> = charts.into_iter().filter(|c| c.service == s.kind).chain(compared).map(chart_model).collect();
             let (title, error, list) = match s.rows {
                 Ok(list) => (format!("{}  ·  {}", s.kind.title(), list.len()), String::new(), list),
                 Err(e) => (s.kind.title().to_string(), e, Vec::new()),
@@ -265,7 +293,7 @@ pub fn wire(ui: &AppWindow) {
         g.set_detail_error("".into());
         g.set_detail_fields(rows(Vec::new()));
         g.set_detail_records(rows(Vec::new()));
-        g.set_detail_queries(rows(Vec::new()));
+        g.set_detail_queries(meters(Vec::new()));
         g.set_detail_charts(ModelRc::new(VecModel::from(Vec::<CloudChart>::new())));
         g.set_detail_busy(true);
         let gen = DETAIL_GEN.fetch_add(1, Ordering::SeqCst) + 1;
@@ -285,7 +313,7 @@ pub fn wire(ui: &AppWindow) {
                         g.set_detail_fields(ModelRc::new(VecModel::from(fields)));
                         g.set_detail_charts(ModelRc::new(VecModel::from(d.charts.into_iter().map(chart_model).collect::<Vec<_>>())));
                         g.set_detail_records(rows(d.records));
-                        g.set_detail_queries(rows(d.queries));
+                        g.set_detail_queries(meters(d.queries));
                         g.set_detail_error(d.errors.join("\n").into());
                     }
                     Err(e) => g.set_detail_error(e.into()),

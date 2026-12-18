@@ -8,6 +8,7 @@ All notable changes to this project are written here. The format follows
 
 ### Added
 
+- Cloudflare: every service tab compares its resources (size, rows, requests, CPU time, errors), with charts that fit the data: curves over time, rings for shares, a stacked line for request outcomes.
 - Cloudflare D1: the queries that read the most rows, with calls, rows per call and duration.
 - Cloudflare Workers: median and p99 CPU time, and why requests did not succeed.
 

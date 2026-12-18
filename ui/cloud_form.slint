@@ -15,6 +15,11 @@ export struct CloudBar {
     value: string,
     ratio: float, // 0..1 of the largest bar
     peak: bool,
+    // parts of a whole
+    slot: int, // 0..5 categorical, 6 other, 10 good, 11 warning, 12 bad
+    share: float,
+    start: float,
+    path: string,
 }
 
 export struct CloudMeter {
@@ -28,7 +33,10 @@ export struct CloudChart {
     title: string,
     error: string,
     bars: [CloudBar],
-    horizontal: bool, // named values instead of days
+    shape: int, // 0 columns, 1 ranked bars, 2 area, 3 donut, 4 stacked line
+    line: string,
+    area: string,
+    total: string,
     bad: bool, // drawn in the error colour
 }
 
@@ -73,7 +81,7 @@ export global CloudForm {
     in-out property <string> detail-error;
     in-out property <[CloudRow]> detail-fields; // title = label, detail = value
     in-out property <[CloudChart]> detail-charts;
-    in-out property <[CloudRow]> detail-queries; // title = SQL, detail = cost
+    in-out property <[CloudMeter]> detail-queries; // label = SQL, value = cost
     in-out property <[CloudRow]> detail-records; // DNS records of a domain
 
     callback load();

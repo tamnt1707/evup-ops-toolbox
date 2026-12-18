@@ -1,16 +1,37 @@
 //! Turns Cloudflare statistics into what the charts draw: labels, formatted values and bar ratios.
-use ops_cloudflare::{Day, Health, Kind, Query, Limit, Metric, Plan, PlanUsage, Series, Stats, Usage};
+use ops_cloudflare::{Day, Health, Kind, Query, Ranking, Row, Limit, Metric, Plan, PlanUsage, Series, Stats, Usage};
 use ops_core::tr;
 
 const TOP: usize = 6;
 
-#[derive(Debug, Clone, PartialEq)]
+#[derive(Debug, Clone, Default, PartialEq)]
 pub struct Bar {
     pub label: String,
     pub value: String,
     /// 0..=1 of the largest bar.
     pub ratio: f32,
     pub peak: bool,
+    /// Parts of a whole only: colour slot, fraction of the total, where it starts, donut segment.
+    pub slot: i32,
+    pub share: f32,
+    pub start: f32,
+    pub path: String,
+}
+
+/// How a chart is drawn, chosen by what the data is.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub enum Shape {
+    /// Sparse events per day, such as errors.
+    #[default]
+    Columns,
+    /// A ranking of named things.
+    Bars,
+    /// A volume over the days.
+    Area,
+    /// Shares of a total.
+    Donut,
+    /// Shares of a total in one line, for outcomes.
+    Stack,
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -27,10 +48,130 @@ pub struct Chart {
     pub title: String,
     pub error: String,
     pub bars: Vec<Bar>,
-    /// Horizontal bars (named things) instead of columns (days).
-    pub horizontal: bool,
+    pub shape: Shape,
     /// Drawn in the error colour.
     pub bad: bool,
+    /// The curve and the surface under it, in a 100 × 100 box.
+    pub line: String,
+    pub area: String,
+    /// The whole, for parts of a whole.
+    pub total: String,
+}
+
+/// Slots 0..6 are the categorical colours; these have a fixed meaning.
+pub const OTHER: i32 = 6;
+pub const GOOD: i32 = 10;
+pub const WARN: i32 = 11;
+pub const BAD: i32 = 12;
+const COLOURS: i32 = OTHER;
+const SLICES: usize = 5;
+
+/// Keeps one colour per name across the charts of a page.
+#[derive(Default)]
+struct Colours(Vec<String>);
+
+impl Colours {
+    fn pick(&mut self, name: &str, used: &[i32]) -> i32 {
+        let at = self.0.iter().position(|n| n == name).unwrap_or_else(|| {
+            self.0.push(name.to_string());
+            self.0.len() - 1
+        }) as i32;
+        if at < COLOURS && !used.contains(&at) {
+            at
+        } else {
+            (0..COLOURS).find(|s| !used.contains(s)).unwrap_or(OTHER)
+        }
+    }
+}
+
+/// The biggest slices keep their name; the rest become one "Other".
+fn slices(mut items: Vec<(String, u64)>, colours: &mut Colours) -> Vec<(String, u64, i32)> {
+    items.retain(|i| i.1 > 0);
+    items.sort_by(|a, b| b.1.cmp(&a.1));
+    let rest: u64 = items.iter().skip(SLICES).map(|i| i.1).sum();
+    items.truncate(SLICES);
+    let mut used = Vec::new();
+    let mut out: Vec<(String, u64, i32)> = items
+        .into_iter()
+        .map(|(name, n)| {
+            let slot = colours.pick(&name, &used);
+            used.push(slot);
+            (name, n, slot)
+        })
+        .collect();
+    if rest > 0 {
+        out.push((tr!("Other", "Khác"), rest, OTHER));
+    }
+    out
+}
+
+/// A ring segment from `start` for `share` of the circle, clockwise from the top, in a 100 × 100 box.
+fn segment(start: f32, share: f32) -> String {
+    const OUTER: f32 = 50.0;
+    const INNER: f32 = 32.0;
+    // A full circle would start where it ends and draw nothing.
+    let share = share.min(0.9999);
+    let at = |radius: f32, turn: f32| {
+        let angle = turn * std::f32::consts::TAU;
+        format!("{:.3} {:.3}", 50.0 + radius * angle.sin(), 50.0 - radius * angle.cos())
+    };
+    let large = i32::from(share > 0.5);
+    let end = start + share;
+    format!(
+        "M {} A {OUTER} {OUTER} 0 {large} 1 {} L {} A {INNER} {INNER} 0 {large} 0 {} Z",
+        at(OUTER, start),
+        at(OUTER, end),
+        at(INNER, end),
+        at(INNER, start)
+    )
+}
+
+fn parts(items: Vec<(String, u64, i32)>, format: fn(u64) -> String) -> (Vec<Bar>, String) {
+    let total: u64 = items.iter().map(|i| i.1).sum();
+    let mut start = 0.0;
+    let bars = items
+        .into_iter()
+        .map(|(label, n, slot)| {
+            let share = n as f32 / total.max(1) as f32;
+            let value = format!("{}  ·  {}", format(n), percent(share));
+            let bar = Bar { label, value, slot, share, start, path: segment(start, share), ..Bar::default() };
+            start += share;
+            bar
+        })
+        .collect();
+    (bars, format(total))
+}
+
+fn percent(ratio: f32) -> String {
+    match f64::from(ratio) * 100.0 {
+        p if p == 0.0 => "0%".to_string(),
+        p if p < 0.1 => "<0.1%".to_string(),
+        p => format!("{p:.1}%"),
+    }
+}
+
+/// The curve through the days and the surface under it; each day sits in the middle of its column.
+fn curve(bars: &[Bar]) -> (String, String) {
+    if bars.is_empty() {
+        return (String::new(), String::new());
+    }
+    let x = |i: usize| (i as f32 + 0.5) * 100.0 / bars.len() as f32;
+    let points: Vec<String> = bars.iter().enumerate().map(|(i, b)| format!("{:.2} {:.2}", x(i), 100.0 - b.ratio * 100.0)).collect();
+    let line = format!("M {}", points.join(" L "));
+    let area = format!("{line} L {:.2} 100 L {:.2} 100 Z", x(bars.len() - 1), x(0));
+    (line, area)
+}
+
+impl Chart {
+    fn new(service: Kind, title: String, shape: Shape, bars: Vec<Bar>) -> Chart {
+        let (line, area) = if shape == Shape::Area { curve(&bars) } else { Default::default() };
+        Chart { service, title, error: String::new(), bars, shape, bad: false, line, area, total: String::new() }
+    }
+
+    fn whole(service: Kind, title: String, shape: Shape, items: Vec<(String, u64, i32)>, format: fn(u64) -> String) -> Chart {
+        let (bars, total) = parts(items, format);
+        Chart { total, ..Chart::new(service, title, shape, bars) }
+    }
 }
 
 /// 950, 1.2K, 34K, 5.6M.
@@ -65,7 +206,7 @@ fn bars(items: Vec<(String, u64)>, format: fn(u64) -> String) -> Vec<Bar> {
         .map(|(label, n)| {
             let peak = max > 0 && n == max && !marked;
             marked |= peak;
-            Bar { label, value: format(n), ratio: if max == 0 { 0.0 } else { n as f32 / max as f32 }, peak }
+            Bar { label, value: format(n), ratio: if max == 0 { 0.0 } else { n as f32 / max as f32 }, peak, ..Bar::default() }
         })
         .collect()
 }
@@ -82,12 +223,18 @@ fn series(days: &[Day], pick: fn(&Day) -> u64, format: fn(u64) -> String) -> Vec
     bars(days.iter().map(|d| (short_day(&d.date), pick(d))).collect(), format)
 }
 
-fn chart<T>(service: Kind, title: String, data: &Result<T, String>, horizontal: bool, bad: bool, make: impl FnOnce(&T) -> Vec<Bar>) -> Chart {
-    let (error, bars) = match data {
-        Ok(d) => (String::new(), make(d)),
-        Err(e) => (e.clone(), Vec::new()),
-    };
-    Chart { service, title, error, bars, horizontal, bad }
+fn chart<T>(service: Kind, title: String, data: &Result<T, String>, shape: Shape, make: impl FnOnce(&T) -> Vec<Bar>) -> Chart {
+    match data {
+        Ok(d) => Chart::new(service, title, shape, make(d)),
+        Err(e) => Chart { error: e.clone(), ..Chart::new(service, title, shape, Vec::new()) },
+    }
+}
+
+fn share_chart<T>(service: Kind, title: String, data: &Result<T, String>, format: fn(u64) -> String, items: impl FnOnce(&T) -> Vec<(String, u64)>) -> Chart {
+    match data {
+        Ok(d) => Chart::whole(service, title, Shape::Donut, slices(items(d), &mut Colours::default()), format),
+        Err(e) => Chart { error: e.clone(), ..Chart::new(service, title, Shape::Donut, Vec::new()) },
+    }
 }
 
 fn tile(label: String, value: Option<String>, note: String) -> Tile {
@@ -189,13 +336,8 @@ pub fn plan_view(plan: &Result<PlanUsage, String>) -> PlanView {
                 Limit::KvLists => tr!("KV lists", "Lượt liệt kê KV"),
             };
             let ratio = q.used as f64 / q.included.max(1) as f64;
-            let percent = match ratio * 100.0 {
-                p if p == 0.0 => "0%".to_string(),
-                p if p < 0.1 => "<0.1%".to_string(),
-                p => format!("{p:.1}%"),
-            };
             let level = if ratio >= 0.9 { 2 } else { i32::from(ratio >= 0.7) };
-            let value = format!("{} / {}  ·  {percent}", compact(q.used), compact(q.included));
+            let value = format!("{} / {}  ·  {}", compact(q.used), compact(q.included), percent(ratio as f32));
             Meter { label, value, ratio: ratio.min(1.0) as f32, level }
         })
         .collect();
@@ -218,17 +360,20 @@ pub fn usage_charts(kind: Kind, usage: &Usage) -> Vec<Chart> {
                 Metric::RowsRead => (tr!("Rows read per day", "Số dòng đọc mỗi ngày"), compact, false),
                 Metric::RowsWritten => (tr!("Rows written per day", "Số dòng ghi mỗi ngày"), compact, false),
                 Metric::Operations => (tr!("Operations per day", "Số thao tác mỗi ngày"), compact, false),
+                Metric::CpuMs => (tr!("CPU time per day (ms)", "Thời gian CPU mỗi ngày (ms)"), compact, false),
             };
             let bars = bars(days.iter().map(|(d, n)| (short_day(d), *n)).collect(), format);
-            Chart { service: kind, title, error: String::new(), bars, horizontal: false, bad }
+            let shape = if *metric == Metric::Errors { Shape::Columns } else { Shape::Area };
+            Chart { bad, ..Chart::new(kind, title, shape, bars) }
         })
         .collect()
 }
 
 const SQL_SHOWN: usize = 300;
 
-/// (SQL on one line, what it costs) per query, heaviest first.
-pub fn query_lines(queries: &[Query]) -> Vec<(String, String)> {
+/// Per query: the SQL on one line, what it costs, and its share of the heaviest one.
+pub fn query_lines(queries: &[Query]) -> Vec<Meter> {
+    let max = queries.iter().map(|q| q.rows_read).max().unwrap_or(0).max(1);
     queries
         .iter()
         .map(|q| {
@@ -250,7 +395,7 @@ pub fn query_lines(queries: &[Query]) -> Vec<(String, String)> {
             if q.rows_written > 0 {
                 cost.push_str(&tr!("  ·  {} rows written", "  ·  {} dòng ghi", compact(q.rows_written)));
             }
-            (sql, cost)
+            Meter { label: sql, value: cost, ratio: q.rows_read as f32 / max as f32, level: 0 }
         })
         .collect()
 }
@@ -263,35 +408,88 @@ pub fn health(h: &Health) -> (Vec<(String, String)>, Option<Chart>) {
         fields.push((tr!("CPU time, median", "Thời gian CPU, trung vị"), ms(p50)));
         fields.push((tr!("CPU time, p99", "Thời gian CPU, p99"), ms(p99)));
     }
-    let total: u64 = h.outcomes.iter().map(|o| o.1).sum();
-    let mut failed: Vec<&(String, u64)> = h.outcomes.iter().filter(|o| o.0 != "success" && o.1 > 0).collect();
-    failed.sort_by(|a, b| b.1.cmp(&a.1));
-    let max = failed.first().map_or(1, |o| o.1) as f32;
-    let bars: Vec<Bar> = failed
-        .iter()
-        .map(|(status, n)| Bar {
-            label: match status.as_str() {
-                "exceededResources" => tr!("Over CPU or memory", "Quá CPU hoặc bộ nhớ"),
-                "scriptThrewException" => tr!("Exception", "Exception"),
-                "clientDisconnected" => tr!("Client left", "Client ngắt"),
-                "responseStreamDisconnected" => tr!("Stream cut off", "Stream bị cắt"),
-                "internalError" => tr!("Cloudflare error", "Lỗi Cloudflare"),
-                other => other.to_string(),
-            },
-            value: format!("{}  ·  {:.2}%", compact(*n), *n as f64 * 100.0 / total.max(1) as f64),
-            ratio: *n as f32 / max,
-            peak: false,
+    let mut outcomes: Vec<(String, u64)> = h.outcomes.iter().filter(|o| o.1 > 0).cloned().collect();
+    outcomes.sort_by_key(|o| (o.0 != "success", std::cmp::Reverse(o.1)));
+    let items: Vec<(String, u64, i32)> = outcomes
+        .into_iter()
+        .map(|(status, n)| {
+            let (label, slot) = match status.as_str() {
+                "success" => (tr!("Succeeded", "Thành công"), GOOD),
+                "exceededResources" => (tr!("Over CPU or memory", "Quá CPU hoặc bộ nhớ"), BAD),
+                "scriptThrewException" => (tr!("Exception", "Exception"), BAD),
+                "internalError" => (tr!("Cloudflare error", "Lỗi Cloudflare"), BAD),
+                "clientDisconnected" => (tr!("Client left", "Client ngắt"), OTHER),
+                "responseStreamDisconnected" => (tr!("Stream cut off", "Stream bị cắt"), WARN),
+                _ => (status.clone(), WARN),
+            };
+            (label, n, slot)
         })
         .collect();
-    let chart = (!bars.is_empty()).then(|| Chart {
-        service: Kind::Workers,
-        title: tr!("Requests that did not succeed", "Request không thành công"),
-        error: String::new(),
-        bars,
-        horizontal: true,
-        bad: true,
-    });
+    let chart = (!items.is_empty()).then(|| Chart::whole(Kind::Workers, tr!("Request outcomes", "Kết quả request"), Shape::Stack, items, compact));
     (fields, chart)
+}
+
+/// Charts comparing the resources of one tab.
+pub fn tab_charts(kind: Kind, rows: &[Row], rankings: &Result<Vec<Ranking>, String>) -> Vec<Chart> {
+    // Shares of a total read as a ring; rates and counts that are compared read as bars.
+    let mut colours = Colours::default();
+    let ranked = |title: String, items: Vec<(String, u64)>, format: fn(u64) -> String, bad: bool| Chart {
+        bad,
+        ..Chart::new(kind, title, Shape::Bars, bars(items.into_iter().take(TOP).collect(), format))
+    };
+    let mut donut = |title: String, items: Vec<(String, u64)>, format: fn(u64) -> String| Chart::whole(kind, title, Shape::Donut, slices(items, &mut colours), format);
+    let mut out = Vec::new();
+    // What the list itself says.
+    let listed = |key: &str| {
+        let mut items: Vec<(String, u64)> = rows
+            .iter()
+            .filter_map(|r| Some((r.title.clone(), r.info.iter().find(|f| f.0 == key)?.1.parse().ok()?)))
+            .collect();
+        items.sort_by(|a, b| b.1.cmp(&a.1));
+        items
+    };
+    if kind == Kind::D1 && !rows.is_empty() {
+        out.push(donut(tr!("Database size", "Dung lượng database"), listed("file_size"), bytes));
+        out.push(ranked(tr!("Tables per database", "Số bảng mỗi database"), listed("num_tables"), compact, false));
+    }
+    if kind == Kind::Tunnels && !rows.is_empty() {
+        let mut states = std::collections::BTreeMap::<String, u64>::new();
+        rows.iter().for_each(|r| *states.entry(r.detail.clone()).or_default() += 1);
+        out.push(donut(tr!("Tunnels by status", "Tunnel theo trạng thái"), states.into_iter().collect(), compact));
+    }
+    let rankings = match rankings {
+        Ok(r) => r,
+        Err(e) => {
+            out.push(Chart { error: e.clone(), ..ranked(tr!("Usage, last 7 days", "Mức dùng 7 ngày qua"), Vec::new(), compact, false) });
+            return out;
+        }
+    };
+    // Analytics name a resource by id or by name; a deleted one is only known by that key.
+    let row = |key: &str| rows.iter().find(|r| r.id == key || r.title == key);
+    let name = |key: &str| match row(key) {
+        Some(r) => r.title.clone(),
+        None if key.len() >= 32 => key.chars().take(8).chain(['…']).collect(),
+        None => key.to_string(),
+    };
+    for r in rankings {
+        let (title, format, bad): (String, fn(u64) -> String, bool) = match r.metric {
+            Metric::CpuMs => (tr!("CPU time (ms), 7 days", "Thời gian CPU (ms), 7 ngày"), compact, false),
+            Metric::Errors => (tr!("Errors, 7 days", "Lỗi, 7 ngày"), compact, true),
+            Metric::Requests => (tr!("Requests, 7 days", "Request, 7 ngày"), compact, false),
+            Metric::Bytes => (tr!("Data served, 7 days", "Dữ liệu đã gửi, 7 ngày"), bytes, false),
+            Metric::RowsRead => (tr!("Rows read, 7 days", "Dòng đọc, 7 ngày"), compact, false),
+            Metric::RowsWritten => (tr!("Rows written, 7 days", "Dòng ghi, 7 ngày"), compact, false),
+            Metric::Operations => (tr!("Operations, 7 days", "Số thao tác, 7 ngày"), compact, false),
+        };
+        // Domains: only those in the list, so both ways of connecting show the same ones.
+        let listed_only = kind == Kind::Zones;
+        let items: Vec<(String, u64)> = r.items.iter().filter(|(k, _)| !listed_only || row(k).is_some()).map(|(k, n)| (name(k), *n)).collect();
+        out.push(match r.metric {
+            Metric::CpuMs | Metric::Errors => ranked(title, items, format, bad),
+            _ => donut(title, items, format),
+        });
+    }
+    out
 }
 
 /// A raw field as a readable label and value; `None` for fields that only add noise.
@@ -313,25 +511,14 @@ pub fn field(key: &str, value: &str) -> Option<(String, String)> {
 }
 
 pub fn charts(stats: &Stats) -> Vec<Chart> {
+    let errors = chart(Kind::Workers, tr!("Worker errors per day", "Lỗi Workers mỗi ngày"), &stats.workers, Shape::Columns, |w| series(&w.days, |d| d.second, compact));
     vec![
-        chart(Kind::Workers, tr!("Worker requests per day", "Request Workers mỗi ngày"), &stats.workers, false, false, |w| {
-            series(&w.days, |d| d.requests, compact)
-        }),
-        chart(Kind::Workers, tr!("Worker errors per day", "Lỗi Workers mỗi ngày"), &stats.workers, false, true, |w| {
-            series(&w.days, |d| d.second, compact)
-        }),
-        chart(Kind::Zones, tr!("Domain requests per day", "Request tên miền mỗi ngày"), &stats.traffic, false, false, |t| {
-            series(t, |d| d.requests, compact)
-        }),
-        chart(Kind::Zones, tr!("Data served per day", "Dữ liệu đã gửi mỗi ngày"), &stats.traffic, false, false, |t| {
-            series(t, |d| d.second, bytes)
-        }),
-        chart(Kind::Workers, tr!("Busiest Workers", "Workers nhiều request nhất"), &stats.workers, true, false, |w| {
-            bars(w.top.iter().take(TOP).cloned().collect(), compact)
-        }),
-        chart(Kind::R2, tr!("Largest R2 buckets", "Bucket R2 lớn nhất"), &stats.storage, true, false, |s| {
-            bars(s.iter().take(TOP).cloned().collect(), bytes)
-        }),
+        chart(Kind::Workers, tr!("Worker requests per day", "Request Workers mỗi ngày"), &stats.workers, Shape::Area, |w| series(&w.days, |d| d.requests, compact)),
+        Chart { bad: true, ..errors },
+        chart(Kind::Zones, tr!("Domain requests per day", "Request tên miền mỗi ngày"), &stats.traffic, Shape::Area, |t| series(t, |d| d.requests, compact)),
+        chart(Kind::Zones, tr!("Data served per day", "Dữ liệu đã gửi mỗi ngày"), &stats.traffic, Shape::Area, |t| series(t, |d| d.second, bytes)),
+        share_chart(Kind::Workers, tr!("Requests by Worker", "Request theo Worker"), &stats.workers, compact, |w| w.top.clone()),
+        share_chart(Kind::R2, tr!("R2 storage by bucket", "Dung lượng R2 theo bucket"), &stats.storage, bytes, |s| s.clone()),
     ]
 }
 
@@ -356,7 +543,9 @@ mod tests {
     fn queries_and_health_read_well() {
         let long = format!("SELECT\n   {}", "é".repeat(400));
         let q = Query { sql: long, calls: 4, rows_read: 2000, rows_written: 0, ms: 0.25 };
-        let (sql, cost) = query_lines(&[q]).remove(0);
+        let m = query_lines(&[q]).remove(0);
+        let (sql, cost) = (m.label, m.value);
+        assert_eq!(m.ratio, 1.0);
         assert!(sql.starts_with("SELECT é") && sql.ends_with('…') && sql.chars().count() == SQL_SHOWN + 1);
         assert_eq!(cost, "2K rows read  ·  4 calls  ·  500 per call  ·  0.2 ms");
 
@@ -364,9 +553,43 @@ mod tests {
         let (fields, chart) = health(&h);
         assert_eq!(fields[1].1, "11.2 ms");
         let bars = chart.unwrap().bars;
-        assert_eq!((bars[0].label.as_str(), bars[0].value.as_str()), ("Client left", "3  ·  3.00%"));
-        assert_eq!(bars[1].label, "Over CPU or memory");
+        assert_eq!((bars[0].label.as_str(), bars[0].value.as_str(), bars[0].slot), ("Succeeded", "96  ·  96.0%", GOOD));
+        assert_eq!(bars.iter().map(|b| b.slot).collect::<Vec<_>>(), [GOOD, OTHER, BAD]);
+        assert!((bars[2].start - 0.99).abs() < 1e-6);
         assert!(health(&Health::default()).1.is_none());
+    }
+
+    #[test]
+    fn a_tab_compares_its_resources_by_name() {
+        let row = |id: &str, title: &str, size: &str| Row { id: id.into(), title: title.into(), detail: "healthy".into(), info: vec![("file_size".into(), size.into())] };
+        let rows = [row("a", "small", "10"), row("b", "big", "2048")];
+        let rankings = Ok(vec![Ranking { metric: Metric::RowsRead, items: vec![("b".into(), 9), ("0123456789abcdef0123456789abcdef".into(), 3), ("gone-bucket".into(), 2)] }]);
+        let c = tab_charts(Kind::D1, &rows, &rankings);
+        assert_eq!(c[0].bars[0].label, "big");
+        assert_eq!(c[2].bars.iter().map(|b| b.label.as_str()).collect::<Vec<_>>(), ["big", "01234567…", "gone-bucket"]);
+        assert_eq!(tab_charts(Kind::Tunnels, &rows, &Ok(Vec::new()))[0].bars[0].value, "2  ·  100.0%");
+        assert_eq!(tab_charts(Kind::Kv, &[], &Err("denied".into()))[0].error, "denied");
+    }
+
+    #[test]
+    fn parts_fold_into_other_and_keep_their_colour() {
+        let mut colours = Colours::default();
+        let items = |names: &[&str]| names.iter().enumerate().map(|(i, n)| (n.to_string(), 100 - i as u64)).collect::<Vec<_>>();
+        let first = slices(items(&["a", "b", "c", "d", "e", "f", "g"]), &mut colours);
+        assert_eq!(first.len(), SLICES + 1);
+        assert_eq!((first[5].0.as_str(), first[5].1, first[5].2), ("Other", 95 + 94, OTHER));
+        let second = slices(items(&["c", "a"]), &mut colours);
+        assert_eq!((second[0].2, second[1].2), (first[2].2, first[0].2));
+
+        let full = segment(0.0, 1.0);
+        assert!(full.starts_with("M 50.000 0.000 A") && full.ends_with('Z'), "{full}");
+    }
+
+    #[test]
+    fn a_curve_goes_through_the_middle_of_each_day() {
+        let (line, area) = curve(&bars(vec![("a".into(), 5), ("b".into(), 10)], compact));
+        assert_eq!(line, "M 25.00 50.00 L 75.00 0.00");
+        assert_eq!(area, "M 25.00 50.00 L 75.00 0.00 L 75.00 100 L 25.00 100 Z");
     }
 
     #[test]
@@ -393,7 +616,7 @@ mod tests {
             storage: Ok(vec![]),
         };
         let c = charts(&stats);
-        assert_eq!(c[0].bars[0], Bar { label: "17/12".into(), value: "5".into(), ratio: 0.5, peak: false });
+        assert_eq!(c[0].bars[0], Bar { label: "17/12".into(), value: "5".into(), ratio: 0.5, ..Bar::default() });
         assert!(c[0].bars[1].peak && c[1].bars.iter().all(|b| b.ratio == 0.0 && !b.peak));
         assert_eq!(c[2].error, "no permission");
         assert_eq!(c.iter().filter(|c| c.service == Kind::Workers).count(), 3);

@@ -1,8 +1,8 @@
 //! Cloudflare page: token in the Keychain + API reads. Every function blocks; call from a background thread.
 use ops_core::tr;
-use ops_cloudflare::{login_shell_path, valid_token, Account, Cf, Client, Day, Kind, Row, Section, Shell, Stats, SystemStore, TokenStore, Tool, Workers, API_BASE, PlanUsage, Health, Query};
+use ops_cloudflare::{login_shell_path, valid_token, Account, Cf, Client, Day, Kind, Row, Section, Shell, Stats, SystemStore, TokenStore, Tool, Workers, API_BASE, PlanUsage, Health, Query, Ranking};
 use ops_core::OnLine;
-use crate::dashboard::{self, Chart};
+use crate::dashboard::{self, Chart, Meter};
 use std::collections::{BTreeMap, HashMap};
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex, OnceLock};
@@ -43,6 +43,8 @@ pub struct Page {
     pub section: Option<Section>,
     /// Only the parts this tab draws are filled in; the rest stay empty.
     pub stats: Stats,
+    /// Totals per resource of the open tab.
+    pub rankings: Result<Vec<Ranking>, String>,
     /// Plan and quotas, on the overview.
     pub plan: Option<Result<PlanUsage, String>>,
 }
@@ -57,6 +59,7 @@ struct Cache {
     traffic: Option<Vec<Day>>,
     storage: Option<Vec<(String, u64)>>,
     plan: Option<PlanUsage>,
+    rankings: HashMap<Kind, Vec<Ranking>>,
 }
 
 /// Everything known about one resource.
@@ -67,8 +70,8 @@ pub struct Detail {
     pub charts: Vec<Chart>,
     /// DNS records, for a domain.
     pub records: Vec<Row>,
-    /// Heaviest queries of a database: SQL as the title, its cost as the detail.
-    pub queries: Vec<Row>,
+    /// Heaviest queries of a database.
+    pub queries: Vec<Meter>,
     /// Parts that could not be read.
     pub errors: Vec<String>,
 }
@@ -292,7 +295,12 @@ impl Cloud {
                 plan = Some(p.join().unwrap_or_else(|_| Err(lost())));
             }
         });
-        Ok(Some(Page { auth: self.auth(), accounts, account_id: id, tab, section, stats, plan }))
+        let rankings = match &section {
+            // Nothing to compare when the list failed or is empty.
+            Some(Section { kind, rows: Ok(rows) }) if !rows.is_empty() => self.rankings(&source, &id, *kind, rows),
+            _ => Ok(Vec::new()),
+        };
+        Ok(Some(Page { rankings, auth: self.auth(), accounts, account_id: id, tab, section, stats, plan }))
     }
 
     // Each of these answers from the cache when it can; the lock is not held while fetching.
@@ -345,6 +353,22 @@ impl Cloud {
             Source::Api(c) => c.plan_usage(account),
             Source::Cf(c) => c.plan_usage(account),
         })
+    }
+
+    fn rankings(&self, source: &Source, account: &str, kind: Kind, rows: &[Row]) -> Result<Vec<Ranking>, String> {
+        let hit = self.cache().rankings.get(&kind).cloned();
+        if let Some(v) = hit {
+            return Ok(v);
+        }
+        let v = match source {
+            Source::Api(c) => c.rankings(account, kind, &rows.iter().map(|r| r.id.clone()).collect::<Vec<_>>()),
+            Source::Cf(c) => c.rankings(account, kind),
+        }?;
+        let mut c = self.cache();
+        if c.account == account {
+            c.rankings.insert(kind, v.clone());
+        }
+        Ok(v)
     }
 
     fn part<T: Clone>(
@@ -419,7 +443,7 @@ impl Cloud {
             None => {}
         }
         let queries = match queries {
-            Some(Ok(q)) => dashboard::query_lines(&q).into_iter().map(|(title, detail)| Row { id: String::new(), title, detail, info: Vec::new() }).collect(),
+            Some(Ok(q)) => dashboard::query_lines(&q),
             Some(Err(e)) => {
                 errors.push(e);
                 Vec::new()

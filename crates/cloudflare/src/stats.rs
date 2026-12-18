@@ -41,6 +41,7 @@ pub enum Metric {
     RowsRead,
     RowsWritten,
     Operations,
+    CpuMs,
 }
 
 /// What `cf analytics` knows about one resource.
@@ -276,8 +277,9 @@ impl Client {
                 only(vec![daily(&r, Metric::Operations, &["billableOperations"])])
             }
             Kind::DurableObjects => {
-                let r = rows("durableObjectsInvocationsAdaptiveGroups", "sum { requests errors } dimensions { date namespaceId }", "namespaceId")?;
-                only(vec![daily(&r, Metric::Requests, &["requests"]), daily(&r, Metric::Errors, &["errors"])])
+                let r = rows("durableObjectsInvocationsAdaptiveGroups", "sum { requests } dimensions { date namespaceId status }", "namespaceId")?;
+                let failed: Vec<Value> = r.iter().filter(|r| crate::ranking::failed(dim(r, "status"))).cloned().collect();
+                only(vec![daily(&r, Metric::Requests, &["requests"]), daily(&failed, Metric::Errors, &["requests"])])
             }
             Kind::Pages | Kind::Tunnels => Usage::default(),
         })

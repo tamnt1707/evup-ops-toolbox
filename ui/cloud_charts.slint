@@ -72,6 +72,144 @@ component HBars inherits VerticalLayout {
     }
 }
 
+// Categorical colours in their fixed, validated order; 6 is "other", 10..12 carry a meaning.
+global Series {
+    public pure function colour(slot: int) -> color {
+        slot == 0 ? (Theme.dark ? #338ced : #257de0)
+        : slot == 1 ? (Theme.dark ? #e76624 : #f47230)
+        : slot == 2 ? (Theme.dark ? #00a888 : #00b894)
+        : slot == 3 ? (Theme.dark ? #d28e05 : #f2a600)
+        : slot == 4 ? (Theme.dark ? #e24d8b : #ee7fac)
+        : slot == 5 ? (Theme.dark ? #0aac23 : #008a17)
+        : slot == 10 ? Theme.ok
+        : slot == 11 ? Theme.warn
+        : slot == 12 ? Theme.bad
+        : Theme.muted
+    }
+}
+
+// A volume over the days: a line with the surface under it. The peak is labelled, hovering shows the rest.
+component Area inherits Rectangle {
+    in property <CloudChart> data;
+    height: 130px;
+    Path {
+        x: 0;
+        y: 18px;
+        width: parent.width;
+        height: 86px;
+        viewbox-width: 100;
+        viewbox-height: 100;
+        fit: ImageFit.fill;
+        commands: root.data.area;
+        fill: Theme.accent.with-alpha(0.14);
+        stroke-width: 0px;
+    }
+    Path {
+        x: 0;
+        y: 18px;
+        width: parent.width;
+        height: 86px;
+        viewbox-width: 100;
+        viewbox-height: 100;
+        fit: ImageFit.fill;
+        commands: root.data.line;
+        stroke: Theme.accent;
+        stroke-width: 2px;
+    }
+    Rectangle { y: 104px; height: 1px; width: parent.width; background: Theme.border; }
+    HorizontalLayout {
+        for b in root.data.bars: Rectangle {
+            horizontal-stretch: 1;
+            preferred-width: 0;
+            ta := TouchArea { }
+            Rectangle {
+                width: 8px;
+                height: 8px;
+                border-radius: 4px;
+                x: (parent.width - self.width) / 2;
+                y: 104px - 86px * b.ratio - 4px;
+                background: Theme.accent;
+                border-width: 2px;
+                border-color: Theme.card;
+                visible: b.peak || ta.has-hover;
+            }
+            Text {
+                text: b.value;
+                y: 104px - 86px * b.ratio - 18px;
+                width: 100%;
+                horizontal-alignment: center;
+                font-size: 10px;
+                color: ta.has-hover ? Theme.text : Theme.text-dim;
+                visible: b.peak || ta.has-hover;
+            }
+            Text { text: b.label; y: 110px; width: 100%; horizontal-alignment: center; font-size: 10px; color: Theme.muted; }
+        }
+    }
+}
+
+// Colour key with the figures, so no part is told apart by colour alone.
+component Legend inherits VerticalLayout {
+    in property <[CloudBar]> bars;
+    // the figure under the name, for a narrow key
+    in property <bool> two-lines;
+    spacing: 6px;
+    alignment: center;
+    for b in root.bars: HorizontalLayout {
+        spacing: 6px;
+        Rectangle {
+            width: 10px;
+            Rectangle { width: 10px; height: 10px; border-radius: 3px; background: Series.colour(b.slot); }
+        }
+        VerticalLayout {
+            horizontal-stretch: 1;
+            Text { text: b.label; font-size: 11px; color: Theme.text; overflow: elide; }
+            if root.two-lines: Text { text: b.value; font-size: 10px; color: Theme.text-dim; overflow: elide; }
+        }
+        if !root.two-lines: Text { text: b.value; font-size: 11px; color: Theme.text-dim; }
+    }
+}
+
+// Shares of a total, with the total in the middle.
+component Donut inherits HorizontalLayout {
+    in property <CloudChart> data;
+    spacing: 14px;
+    Rectangle {
+        width: 120px;
+        height: 120px;
+        for b in root.data.bars: Path {
+            width: 120px;
+            height: 120px;
+            viewbox-width: 100;
+            viewbox-height: 100;
+            commands: b.path;
+            fill: Series.colour(b.slot);
+            // the gap between segments
+            stroke: Theme.card;
+            stroke-width: 1.5px;
+        }
+        Text { text: root.data.total; font-size: 15px; font-weight: 700; color: Theme.text; }
+    }
+    Legend { bars: root.data.bars; two-lines: true; horizontal-stretch: 1; }
+}
+
+// Shares of a total in one line.
+component Stack inherits VerticalLayout {
+    in property <CloudChart> data;
+    spacing: 10px;
+    Rectangle {
+        height: 14px;
+        border-radius: 4px;
+        clip: true;
+        for b in root.data.bars: Rectangle {
+            x: parent.width * b.start;
+            // a sliver still shows
+            width: max(2px, parent.width * b.share);
+            background: Series.colour(b.slot);
+        }
+    }
+    Legend { bars: root.data.bars; }
+}
+
 export component ChartCard inherits Card {
     in property <CloudChart> data;
     VerticalLayout {
@@ -81,10 +219,13 @@ export component ChartCard inherits Card {
         Text { text: root.data.title; font-size: 12px; font-weight: 700; color: Theme.text; overflow: elide; }
         if root.data.error != "": Text { text: root.data.error; font-size: 11px; color: Theme.bad; wrap: word-wrap; }
         if root.data.error == "" && root.data.bars.length == 0: Text { text: @tr("No data"); font-size: 11px; color: Theme.muted; }
-        if root.data.error == "" && root.data.bars.length > 0 && !root.data.horizontal: Columns {
+        if root.data.error == "" && root.data.bars.length > 0 && root.data.shape == 0: Columns {
             bars: root.data.bars;
             tint: root.data.bad ? Theme.bad : Theme.accent;
         }
-        if root.data.error == "" && root.data.bars.length > 0 && root.data.horizontal: HBars { bars: root.data.bars; }
+        if root.data.error == "" && root.data.bars.length > 0 && root.data.shape == 1: HBars { bars: root.data.bars; }
+        if root.data.error == "" && root.data.bars.length > 0 && root.data.shape == 2: Area { data: root.data; }
+        if root.data.error == "" && root.data.bars.length > 0 && root.data.shape == 3: Donut { data: root.data; }
+        if root.data.error == "" && root.data.bars.length > 0 && root.data.shape == 4: Stack { data: root.data; }
     }
 }

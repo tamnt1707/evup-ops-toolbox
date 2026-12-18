@@ -254,8 +254,14 @@ export component CloudScreen inherits Rectangle {
                             VerticalLayout {
                                 padding: 8px;
                                 spacing: 4px;
-                                Text { text: q.title; font-size: 11px; color: Theme.text; wrap: word-wrap; }
-                                Text { text: q.detail; font-size: 11px; color: Theme.muted; wrap: word-wrap; }
+                                Text { text: q.label; font-size: 11px; color: Theme.text; wrap: word-wrap; }
+                                Text { text: q.value; font-size: 11px; color: Theme.muted; wrap: word-wrap; }
+                                Rectangle {
+                                    height: 4px;
+                                    border-radius: 2px;
+                                    background: Theme.hover;
+                                    Rectangle { x: 0; width: max(4px, parent.width * q.ratio); border-radius: 2px; background: Theme.accent; }
+                                }
                             }
                         }
                         if CloudForm.detail-records.length > 0: Text { text: "DNS"; font-size: 12px; font-weight: 700; color: Theme.text; }

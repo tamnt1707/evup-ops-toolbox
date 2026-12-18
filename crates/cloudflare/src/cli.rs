@@ -378,6 +378,7 @@ esac"#;
         cf.plan_usage("a1").unwrap();
         for kind in Kind::ALL {
             cf.usage("a1", kind, "x1").unwrap();
+            cf.rankings("a1", kind).unwrap();
         }
         cf.d1_queries("a1", "x1").unwrap();
         cf.worker_health("a1", "x1").unwrap();
