@@ -27,7 +27,7 @@ A small native app for macOS and Linux for everyday DevOps chores, written in Ru
 
 **Languages:** English (default) and Vietnamese, switched from the sidebar.
 
-**Theme:** follows the system, or light or dark, picked next to the language.
+**Theme:** follows the system, or light or dark, switched with the icon button next to the language.
 
 ## Install
 

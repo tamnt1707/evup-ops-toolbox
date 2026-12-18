@@ -8,7 +8,7 @@ All notable changes to this project are written here. The format follows
 
 ### Added
 
-- A theme switch next to the language: follow the system, light or dark.
+- A theme button next to the language: follow the system, light or dark, shown as an icon.
 
 ### Changed
 

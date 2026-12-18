@@ -26,6 +26,51 @@ component Item inherits Rectangle {
     ta := TouchArea { mouse-cursor: pointer; clicked => { root.clicked(); } }
 }
 
+// One icon for the current theme; a click moves on: follow the system, light, dark.
+component ThemeButton inherits Rectangle {
+    width: 30px;
+    height: 30px;
+    border-radius: 6px;
+    border-width: 1px;
+    border-color: fs.has-focus ? Theme.accent : Theme.border;
+    background: ta.has-hover ? Theme.hover : Theme.card;
+    accessible-role: button;
+    accessible-label: AppTheme.mode == 1 ? @tr("Light theme") : (AppTheme.mode == 2 ? @tr("Dark theme") : @tr("System theme"));
+    accessible-action-default => { root.next(); }
+
+    function next() {
+        AppTheme.mode = Math.mod(AppTheme.mode + 1, 3);
+        AppTheme.apply();
+        AppTheme.choose(AppTheme.mode);
+    }
+
+    Path {
+        width: 16px;
+        height: 16px;
+        viewbox-width: 16;
+        viewbox-height: 16;
+        // screen (system), sun (light), moon (dark)
+        commands: AppTheme.mode == 1
+            ? "M 8 5 A 3 3 0 1 1 7.99 5 Z M 8 1 L 8 2.5 M 8 13.5 L 8 15 M 1 8 L 2.5 8 M 13.5 8 L 15 8 M 3 3 L 4.1 4.1 M 11.9 11.9 L 13 13 M 13 3 L 11.9 4.1 M 4.1 11.9 L 3 13"
+            : AppTheme.mode == 2
+            ? "M 13.5 9.8 A 6 6 0 1 1 6.2 2.5 A 5 5 0 0 0 13.5 9.8 Z"
+            : "M 2 3 L 14 3 L 14 11 L 2 11 Z M 8 11 L 8 14 M 5 14 L 11 14";
+        stroke: Theme.text;
+        stroke-width: 1.3px;
+    }
+    fs := FocusScope {
+        width: 0px;
+        key-pressed(event) => {
+            if (event.text == Key.Return || event.text == " ") { root.next(); return accept; }
+            reject
+        }
+    }
+    ta := TouchArea {
+        mouse-cursor: pointer;
+        clicked => { root.next(); }
+    }
+}
+
 export component Sidebar inherits Rectangle {
     in-out property <int> page;
     width: 176px;
@@ -49,19 +94,13 @@ export component Sidebar inherits Rectangle {
         Item { label: "Kubernetes"; active: root.page == 1; clicked => { root.page = 1; } }
         Item { label: "Cloudflare"; active: root.page == 2; clicked => { root.page = 2; } }
         Rectangle { vertical-stretch: 1; }
-        VerticalLayout {
+        HorizontalLayout {
             spacing: 6px;
+            ThemeButton { }
             Select {
                 opens-up: true;
-                model: [@tr("System theme"), @tr("Light theme"), @tr("Dark theme")];
-                current-index <=> AppTheme.mode;
-                selected => {
-                    AppTheme.apply();
-                    AppTheme.choose(AppTheme.mode);
-                }
-            }
-            Select {
-                opens-up: true;
+                horizontal-stretch: 1;
+                min-width: 0px;
                 model: ["English", "Tiếng Việt"];
                 current-index: AppLang.code == "vi" ? 1 : 0;
                 selected => { AppLang.choose(self.current-index == 1 ? "vi" : "en"); }
