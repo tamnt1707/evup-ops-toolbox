@@ -24,38 +24,72 @@ A small native app for macOS and Linux for everyday DevOps chores, written in Ru
 
 **Languages:** English (default) and Vietnamese, switched from the sidebar.
 
-## Download
+## Install
 
-Get the latest build from [Releases](https://github.com/tamnt1707/evup-ops-toolbox/releases). Versions follow [Semantic Versioning](https://semver.org).
+Download from [Releases](https://github.com/tamnt1707/evup-ops-toolbox/releases); there is no installer. Versions follow [Semantic Versioning](https://semver.org).
 
 | File | System |
 |---|---|
 | `…-macos-arm64.zip` | Mac with Apple Silicon |
 | `…-macos-x64.zip` | Intel Mac |
-| `…-linux-x64.tar.gz`, `…-linux-arm64.tar.gz` | Linux (built on Ubuntu 22.04) |
+| `…-linux-x64.tar.gz` | Linux x86-64 |
+| `…-linux-arm64.tar.gz` | Linux ARM64 |
 
-The builds are not notarized. On macOS, after unzipping:
+`SHA256SUMS` in the release lists the checksums. The commands below use version 0.1.0; change it to the one you want.
+
+### macOS
+
+On an Intel Mac, replace `arm64` with `x64`.
 
 ```bash
-xattr -dr com.apple.quarantine "Ops Toolbox.app"
+cd ~/Downloads
+curl -LO https://github.com/tamnt1707/evup-ops-toolbox/releases/download/v0.1.0/ops-toolbox-0.1.0-macos-arm64.zip
+unzip ops-toolbox-0.1.0-macos-arm64.zip
+cp -R "ops-toolbox-0.1.0-macos-arm64/Ops Toolbox.app" /Applications/
 ```
 
-On Linux the Cloudflare token is kept in `~/.config/ops-toolbox/cloudflare-token` (readable only by you) instead of a keychain.
+The app is not notarized, so macOS blocks it until the quarantine flag is removed:
 
-## Releasing
+```bash
+xattr -dr com.apple.quarantine "/Applications/Ops Toolbox.app"
+open "/Applications/Ops Toolbox.app"
+```
 
-Set `version` in the workspace `Cargo.toml`, commit, then push the tag `v<version>`. CI tests, builds and publishes the release; a version with a suffix (`1.2.0-rc.1`) is marked as a pre-release.
+### Linux
+
+Built on Ubuntu 22.04, so it needs that or newer. On an ARM machine, replace `x64` with `arm64`.
+
+```bash
+curl -LO https://github.com/tamnt1707/evup-ops-toolbox/releases/download/v0.1.0/ops-toolbox-0.1.0-linux-x64.tar.gz
+tar -xzf ops-toolbox-0.1.0-linux-x64.tar.gz
+install -Dm755 ops-toolbox-0.1.0-linux-x64/ops-toolbox ~/.local/bin/ops-toolbox
+~/.local/bin/ops-toolbox
+```
+
+If it does not start because a library is missing (Ubuntu/Debian names):
+
+```bash
+sudo apt install libfontconfig1 libxkbcommon0 libxkbcommon-x11-0 libwayland-client0
+```
+
+The Cloudflare token is kept in `~/.config/ops-toolbox/cloudflare-token` (readable only by you) instead of a keychain.
+
+### Update and remove
+
+To update, download the new version and copy it over the old one; settings in `~/.config/ops-toolbox/` are kept. To remove, delete the app (or the binary) and that folder. On macOS a saved Cloudflare token stays in the Keychain: use **Remove token** in the app first.
 
 ## Requirements
 
-- macOS or Linux, and a recent stable Rust toolchain to build from source
-- [AWS CLI v2](https://docs.aws.amazon.com/cli/latest/userguide/getting-started-install.html) for the AWS features
-- `kubectl` for Kubernetes tunnels
-- `session-manager-plugin` for SSM tunnels:
+The app runs the tools already on your computer, so install the ones for the features you use:
 
-```bash
-brew install --cask session-manager-plugin
-```
+| Feature | Needs |
+|---|---|
+| AWS profiles | [AWS CLI v2](https://docs.aws.amazon.com/cli/latest/userguide/getting-started-install.html) |
+| SSM tunnels | AWS CLI v2 and [`session-manager-plugin`](https://docs.aws.amazon.com/systems-manager/latest/userguide/session-manager-working-with-install-plugin.html) (macOS: `brew install --cask session-manager-plugin`) |
+| Kubernetes and port forwards | `kubectl` |
+| Cloudflare | nothing with an API token; otherwise `wrangler` or `cf` |
+
+Building from source also needs a recent stable Rust toolchain; on Linux, `libfontconfig1-dev`, `libxkbcommon-dev` and `libwayland-dev` as well.
 
 ## Build and run
 
@@ -139,6 +173,10 @@ cargo test --workspace
 Tests use temporary directories, fake `aws`/`kubectl` scripts and a local fake HTTP server; they never touch your real configuration.
 
 UI strings are written in English. Wrap Slint strings in `@tr(...)` and add the Vietnamese text to `lang/vi/LC_MESSAGES/ops-gui.po`; in Rust use `tr!("English", "Tiếng Việt")`.
+
+## Releasing
+
+Set `version` in the workspace `Cargo.toml`, commit, then push the tag `v<version>`. CI tests, builds and publishes the release; a version with a suffix (`1.2.0-rc.1`) is marked as a pre-release.
 
 ## License
 
