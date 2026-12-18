@@ -7,13 +7,19 @@ fn workspace_root() -> PathBuf {
 }
 
 /// Create `<out>/Ops Toolbox.app/Contents/{Info.plist,MacOS/ops-toolbox}`.
+/// The app's version, from the workspace (SemVer).
+const VERSION: &str = env!("CARGO_PKG_VERSION");
+
 fn bundle(release_bin: &Path, plist: &Path, icon: &Path, out: &Path) -> std::io::Result<PathBuf> {
     use std::os::unix::fs::PermissionsExt;
     let app = out.join("Ops Toolbox.app");
     let _ = std::fs::remove_dir_all(&app);
     let macos = app.join("Contents/MacOS");
     std::fs::create_dir_all(&macos)?;
-    std::fs::copy(plist, app.join("Contents/Info.plist"))?;
+    // macOS version keys take numbers only, so a pre-release suffix is left out.
+    let number = VERSION.split(['-', '+']).next().unwrap_or(VERSION);
+    let info = std::fs::read_to_string(plist)?.replace("__VERSION__", number);
+    std::fs::write(app.join("Contents/Info.plist"), info)?;
     let res = app.join("Contents/Resources");
     std::fs::create_dir_all(&res)?;
     std::fs::copy(icon, res.join("AppIcon.icns"))?;
@@ -27,14 +33,20 @@ fn main() {
     match std::env::args().nth(1).as_deref() {
         Some("bundle") => {
             let root = workspace_root();
-            let st = Command::new("cargo")
-                .args(["build", "--release", "-p", "ops-gui"])
-                .current_dir(&root)
-                .status()
-                .expect("cargo");
+            // `cargo xtask bundle [target-triple]`
+            let triple = std::env::args().nth(2);
+            let mut args = vec!["build", "--release", "-p", "ops-gui"];
+            if let Some(t) = &triple {
+                args.extend(["--target", t]);
+            }
+            let st = Command::new("cargo").args(args).current_dir(&root).status().expect("cargo");
             assert!(st.success(), "release build failed");
+            let release = match &triple {
+                Some(t) => root.join("target").join(t).join("release"),
+                None => root.join("target/release"),
+            };
             let app = bundle(
-                &root.join("target/release/ops-gui"),
+                &release.join("ops-gui"),
                 &root.join("assets/Info.plist"),
                 &root.join("assets/AppIcon.icns"),
                 &root.join("target/bundle"),
@@ -42,7 +54,7 @@ fn main() {
             .expect("bundle");
             println!("{}", app.display());
         }
-        _ => eprintln!("usage: cargo xtask bundle"),
+        _ => eprintln!("usage: cargo xtask bundle [target-triple]"),
     }
 }
 
@@ -66,5 +78,6 @@ mod tests {
         let p = std::fs::read_to_string(app.join("Contents/Info.plist")).unwrap();
         assert!(p.contains("<key>CFBundleIconFile</key><string>AppIcon</string>"));
         assert!(p.contains("<key>CFBundleExecutable</key><string>ops-toolbox</string>"));
+        assert!(!p.contains("__VERSION__") && p.contains(&format!("<string>{}</string>", VERSION.split('-').next().unwrap())));
     }
 }

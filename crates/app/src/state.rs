@@ -29,7 +29,7 @@ fn kubeconfig_env() -> Option<String> {
     if let Some(v) = std::env::var("KUBECONFIG").ok().filter(|v| !v.is_empty()) {
         return Some(v);
     }
-    let shell = std::env::var("SHELL").unwrap_or_else(|_| "/bin/zsh".into());
+    let shell = std::env::var("SHELL").unwrap_or_else(|_| if cfg!(target_os = "macos") { "/bin/zsh" } else { "/bin/bash" }.into());
     let out = ops_core::run_cmd(
         &shell,
         &["-ilc", "printf '__OPS_KC__%s__OPS_END__' \"$KUBECONFIG\""],

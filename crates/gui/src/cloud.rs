@@ -156,6 +156,7 @@ fn use_tool(ui: &AppWindow, cloud: &Cloud, name: &str, install: bool) {
 }
 
 pub fn wire(ui: &AppWindow) {
+    ui.global::<CloudForm>().set_keychain(cfg!(target_os = "macos"));
     let cloud = Cloud::default();
     let g = ui.global::<CloudForm>();
     macro_rules! on {
@@ -202,7 +203,7 @@ pub fn wire(ui: &AppWindow) {
         }
     });
     g.on_open_token_page(|| {
-        let _ = std::process::Command::new("open").arg("https://dash.cloudflare.com/profile/api-tokens").spawn();
+        let _ = std::process::Command::new(if cfg!(target_os = "macos") { "open" } else { "xdg-open" }).arg("https://dash.cloudflare.com/profile/api-tokens").spawn();
     });
     let (c, w) = (cloud.clone(), ui.as_weak());
     g.on_open_zone(move |id, name| {

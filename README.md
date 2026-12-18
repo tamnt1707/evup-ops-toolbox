@@ -1,6 +1,6 @@
 # Ops Toolbox
 
-A small native macOS app for everyday DevOps chores, written in Rust with [Slint](https://slint.dev). No Electron, no web view.
+A small native app for macOS and Linux for everyday DevOps chores, written in Rust with [Slint](https://slint.dev). No Electron, no web view.
 
 ## Features
 
@@ -24,9 +24,31 @@ A small native macOS app for everyday DevOps chores, written in Rust with [Slint
 
 **Languages:** English (default) and Vietnamese, switched from the sidebar.
 
+## Download
+
+Get the latest build from [Releases](https://github.com/tamnt1707/evup-ops-toolbox/releases). Versions follow [Semantic Versioning](https://semver.org).
+
+| File | System |
+|---|---|
+| `…-macos-arm64.zip` | Mac with Apple Silicon |
+| `…-macos-x64.zip` | Intel Mac |
+| `…-linux-x64.tar.gz`, `…-linux-arm64.tar.gz` | Linux (built on Ubuntu 22.04) |
+
+The builds are not notarized. On macOS, after unzipping:
+
+```bash
+xattr -dr com.apple.quarantine "Ops Toolbox.app"
+```
+
+On Linux the Cloudflare token is kept in `~/.config/ops-toolbox/cloudflare-token` (readable only by you) instead of a keychain.
+
+## Releasing
+
+Set `version` in the workspace `Cargo.toml`, commit, then push the tag `v<version>`. CI tests, builds and publishes the release; a version with a suffix (`1.2.0-rc.1`) is marked as a pre-release.
+
 ## Requirements
 
-- macOS and a recent stable Rust toolchain
+- macOS or Linux, and a recent stable Rust toolchain to build from source
 - [AWS CLI v2](https://docs.aws.amazon.com/cli/latest/userguide/getting-started-install.html) for the AWS features
 - `kubectl` for Kubernetes tunnels
 - `session-manager-plugin` for SSM tunnels:
@@ -117,3 +139,11 @@ cargo test --workspace
 Tests use temporary directories, fake `aws`/`kubectl` scripts and a local fake HTTP server; they never touch your real configuration.
 
 UI strings are written in English. Wrap Slint strings in `@tr(...)` and add the Vietnamese text to `lang/vi/LC_MESSAGES/ops-gui.po`; in Rust use `tr!("English", "Tiếng Việt")`.
+
+## License
+
+[Apache License 2.0](LICENSE). See [NOTICE](NOTICE).
+
+The user interface is built with [Slint](https://slint.dev), used under its Royalty-free license:
+
+[![Made with Slint](https://raw.githubusercontent.com/slint-ui/slint/master/logo/MadeWithSlint-logo-whitebg.png)](https://slint.dev)

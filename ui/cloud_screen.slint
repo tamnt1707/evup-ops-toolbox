@@ -50,7 +50,7 @@ export component CloudScreen inherits Rectangle {
         spacing: 14px;
         PageHeader {
             title: "Cloudflare";
-            subtitle: CloudForm.auth == "token" || CloudForm.auth == "" ? @tr("Read-only · token stored in the Keychain") : @tr("Read-only · using your command line login");
+            subtitle: CloudForm.auth == "token" || CloudForm.auth == "" ? (CloudForm.keychain ? @tr("Read-only · token stored in the Keychain") : @tr("Read-only · token stored on this computer")) : @tr("Read-only · using your command line login");
             refresh => { CloudForm.reload(); }
         }
         if CloudForm.busy: Text { text: @tr("Loading…"); color: Theme.muted; font-size: 12px; }

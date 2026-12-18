@@ -126,11 +126,16 @@ fn main() -> Result<(), slint::PlatformError> {
         let h = hint.clone();
         ui.on_copy_hint(move || {
             use std::io::Write;
-            if let Ok(mut ch) = std::process::Command::new("pbcopy").stdin(std::process::Stdio::piped()).spawn() {
+            // The first clipboard tool that exists: macOS, Wayland, then X11.
+            let tools: [&[&str]; 4] = [&["pbcopy"], &["wl-copy"], &["xclip", "-selection", "clipboard"], &["xsel", "-ib"]];
+            for tool in tools {
+                let spawned = std::process::Command::new(tool[0]).args(&tool[1..]).stdin(std::process::Stdio::piped()).spawn();
+                let Ok(mut ch) = spawned else { continue };
                 if let Some(mut i) = ch.stdin.take() {
                     let _ = i.write_all(h.as_bytes());
                 }
                 let _ = ch.wait();
+                break;
             }
         });
     }

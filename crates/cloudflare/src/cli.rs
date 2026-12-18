@@ -36,7 +36,7 @@ impl Tool {
 /// PATH of the user's login shell (nvm and friends add to it), joined with the usual tool directories.
 /// Apps launched from Finder only get a minimal PATH.
 pub fn login_shell_path() -> String {
-    let shell = std::env::var("SHELL").unwrap_or_else(|_| "/bin/zsh".into());
+    let shell = std::env::var("SHELL").unwrap_or_else(|_| if cfg!(target_os = "macos") { "/bin/zsh" } else { "/bin/bash" }.into());
     let script = "printf '__OPS_PATH__%s__OPS_END__' \"$PATH\"";
     let own = ops_core::run_cmd(&shell, &["-ilc", script], Duration::from_secs(5))
         .ok()
@@ -113,7 +113,7 @@ impl Shell {
 
     pub fn install(&self, tool: Tool, on_line: OnLine) -> Result<(), String> {
         let npm = self.find("npm").ok_or_else(|| {
-            tr!("npm was not found. Install Node.js first (brew install node)", "Không tìm thấy npm. Hãy cài Node.js trước (brew install node)")
+            tr!("npm was not found. Install Node.js first (nodejs.org)", "Không tìm thấy npm. Hãy cài Node.js trước (nodejs.org)")
         })?;
         let out = self.run(&npm, &["install", "--global", tool.name()], INSTALL_TIMEOUT, None, Some(on_line))?;
         if out.status_ok {

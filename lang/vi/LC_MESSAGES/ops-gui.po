@@ -270,3 +270,6 @@ msgstr "Ngắt kết nối"
 
 msgid "Read-only · using your command line login"
 msgstr "Chỉ đọc · dùng đăng nhập dòng lệnh của bạn"
+
+msgid "Read-only · token stored on this computer"
+msgstr "Chỉ đọc · token lưu trên máy này"

@@ -1,12 +1,16 @@
 [package]
 name = "ops-cloudflare"
-version = "0.1.0"
-edition = "2021"
+edition.workspace = true
+version.workspace = true
+license.workspace = true
+repository.workspace = true
 
 [dependencies]
 ops-core = { path = "../core" }
 serde_json = "1"
 ureq = "3"
+
+[target.'cfg(target_os = "macos")'.dependencies]
 security-framework = "3"
 
 [dev-dependencies]

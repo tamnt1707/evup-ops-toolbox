@@ -61,6 +61,12 @@ impl Bins {
     }
 }
 
+const PLUGIN_INSTALL: &str = if cfg!(target_os = "macos") {
+    "brew install --cask session-manager-plugin"
+} else {
+    "https://docs.aws.amazon.com/systems-manager/latest/userguide/session-manager-working-with-install-plugin.html"
+};
+
 /// PATH for child processes: kubectl runs `aws eks get-token`, so `aws` must be visible.
 fn child_path() -> String {
     ops_core::tool_path()
@@ -91,7 +97,7 @@ impl TunnelManager {
             Program::Kubectl => &self.bins.kubectl,
             Program::Aws => {
                 if !std::path::Path::new(&self.bins.ssm_plugin).is_file() {
-                    return Err(tr!("session-manager-plugin is missing. Install it with: brew install --cask session-manager-plugin", "Chưa cài session-manager-plugin. Cài bằng: brew install --cask session-manager-plugin"));
+                    return Err(tr!("session-manager-plugin is missing. Install it: {}", "Chưa cài session-manager-plugin. Cài bằng: {}", PLUGIN_INSTALL));
                 }
                 &self.bins.aws
             }
@@ -200,7 +206,7 @@ impl TunnelManager {
         if idle.is_empty() {
             return;
         }
-        let Ok(ps) = ops_core::run_cmd("/bin/ps", &["-axww", "-o", "pid=,ppid=,pgid=,command="], Duration::from_secs(5)) else {
+        let Ok(ps) = ops_core::run_cmd("/bin/ps", &["axww", "-o", "pid=,ppid=,pgid=,command="], Duration::from_secs(5)) else {
             return;
         };
         for spec in idle {
@@ -271,8 +277,8 @@ impl TunnelManager {
     }
 }
 
-/// A process in `ps` output running exactly this tunnel's command, whose parent is gone (ppid 1)
-/// and which leads its own group, as the app starts them. A tunnel run from a terminal does not match.
+/// A process in `ps` output running exactly this tunnel's command, whose parent is gone (re-parented
+/// to init, or to a `systemd` user manager on Linux) and which leads its own group, as the app starts them. A tunnel run from a terminal does not match.
 fn find_orphan(ps: &str, spec: &TunnelSpec) -> Option<libc::pid_t> {
     let (program, args) = build_command(spec);
     let program = match program {
@@ -280,6 +286,11 @@ fn find_orphan(ps: &str, spec: &TunnelSpec) -> Option<libc::pid_t> {
         Program::Aws => "aws",
     };
     let tail = format!(" {}", args.join(" "));
+    let reapers: Vec<libc::pid_t> = ps
+        .lines()
+        .filter(|l| l.split_whitespace().nth(3).is_some_and(|c| c.ends_with("systemd")))
+        .filter_map(|l| l.split_whitespace().next()?.parse().ok())
+        .collect();
     ps.lines().find_map(|line| {
         let mut rest = line.trim_start();
         let mut field = || {
@@ -289,7 +300,7 @@ fn find_orphan(ps: &str, spec: &TunnelSpec) -> Option<libc::pid_t> {
         };
         let (pid, ppid, pgid) = (field()?, field()?, field()?);
         let head = rest.trim_end().strip_suffix(&tail)?;
-        (ppid == 1 && pgid == pid && head.ends_with(program)).then_some(pid)
+        ((ppid == 1 || reapers.contains(&ppid)) && pgid == pid && head.ends_with(program)).then_some(pid)
     })
 }
 
@@ -429,6 +440,8 @@ mod tests {
         let args = build_command(&spec).1.join(" ");
         let line = |pid: u32, ppid: u32, pgid: u32, bin: &str| format!("{pid:>5} {ppid:>5} {pgid:>5} {bin} {args}\n");
         assert_eq!(find_orphan(&line(30, 1, 30, "/usr/local/bin/aws"), &spec), Some(30));
+        let under_systemd = format!("   7     1     7 /usr/lib/systemd/systemd --user\n{}", line(30, 7, 30, "/usr/bin/aws"));
+        assert_eq!(find_orphan(&under_systemd, &spec), Some(30));
         // still owned by a shell, part of another group, another program, or another port
         assert_eq!(find_orphan(&line(30, 7, 30, "/usr/local/bin/aws"), &spec), None);
         assert_eq!(find_orphan(&line(30, 1, 9, "/usr/local/bin/aws"), &spec), None);
@@ -445,7 +458,7 @@ mod tests {
         let spec = with_id(kube_spec("t1", "db", port), "t1", port);
         // Start it in its own group from a shell that exits at once, leaving an orphan.
         let guard = SPAWN_LOCK.lock().unwrap_or_else(|e| e.into_inner());
-        let ok = std::process::Command::new("/bin/sh")
+        let ok = std::process::Command::new("/bin/bash")
             .args(["-c", "set -m; \"$0\" \"$@\" >/dev/null 2>&1 &", &k])
             .args(build_command(&spec).1)
             .status()

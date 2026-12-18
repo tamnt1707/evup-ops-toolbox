@@ -2,6 +2,8 @@
 name = "ops-aws"
 edition.workspace = true
 version.workspace = true
+license.workspace = true
+repository.workspace = true
 
 [dependencies]
 ops-core = { version = "0.1.0", path = "../core" }

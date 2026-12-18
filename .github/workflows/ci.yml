@@ -1,0 +1,91 @@
+# Tests on every push; on a tag v<semver> also builds all platforms and publishes a GitHub Release.
+name: CI
+
+on:
+  push:
+    branches: [main]
+    tags: ["v*.*.*"]
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { name: macos-arm64, runner: macos-15, target: aarch64-apple-darwin }
+          - { name: macos-x64, runner: macos-15, target: x86_64-apple-darwin }
+          - { name: linux-x64, runner: ubuntu-22.04, target: x86_64-unknown-linux-gnu }
+          - { name: linux-arm64, runner: ubuntu-22.04-arm, target: aarch64-unknown-linux-gnu }
+    runs-on: ${{ matrix.runner }}
+    steps:
+      - uses: actions/checkout@v7
+      - name: Toolchain
+        run: rustup target add ${{ matrix.target }}
+      - name: Linux libraries
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libfontconfig1-dev libxkbcommon-dev libwayland-dev
+      - name: Test
+        # The Intel Mac build is cross-compiled; its tests already run in the arm64 job.
+        if: matrix.name != 'macos-x64'
+        run: cargo test --workspace --locked
+      - name: Package
+        if: startsWith(github.ref, 'refs/tags/v')
+        shell: bash
+        run: |
+          version="${GITHUB_REF_NAME#v}"
+          cargo_version=$(cargo metadata --no-deps --format-version 1 | python3 -c 'import json,sys; print(next(p["version"] for p in json.load(sys.stdin)["packages"] if p["name"] == "ops-gui"))')
+          if [ "$version" != "$cargo_version" ]; then
+            echo "tag $GITHUB_REF_NAME does not match version $cargo_version in Cargo.toml" >&2
+            exit 1
+          fi
+          out="ops-toolbox-$version-${{ matrix.name }}"
+          mkdir -p "dist/$out"
+          cp LICENSE NOTICE README.md "dist/$out/"
+          if [ "$RUNNER_OS" = macOS ]; then
+            cargo xtask bundle ${{ matrix.target }}
+            codesign --force --deep --sign - "target/bundle/Ops Toolbox.app"
+            cp -R "target/bundle/Ops Toolbox.app" "dist/$out/"
+            ditto -c -k --keepParent "dist/$out" "dist/$out.zip"
+          else
+            cargo build --release --locked -p ops-gui --target ${{ matrix.target }}
+            cp "target/${{ matrix.target }}/release/ops-gui" "dist/$out/ops-toolbox"
+            tar -C dist -czf "dist/$out.tar.gz" "$out"
+          fi
+      - uses: actions/upload-artifact@v7
+        if: startsWith(github.ref, 'refs/tags/v')
+        with:
+          name: ${{ matrix.name }}
+          path: |
+            dist/*.zip
+            dist/*.tar.gz
+          if-no-files-found: error
+
+  release:
+    needs: build
+    if: startsWith(github.ref, 'refs/tags/v')
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v8
+        with:
+          path: dist
+          merge-multiple: true
+      - name: Publish
+        env:
+          GH_TOKEN: ${{ github.token }}
+        shell: bash
+        run: |
+          (cd dist && sha256sum ops-toolbox-* > SHA256SUMS)
+          pre=""
+          case "$GITHUB_REF_NAME" in *-*) pre="--prerelease" ;; esac
+          notes='[![Made with Slint](https://raw.githubusercontent.com/slint-ui/slint/master/logo/MadeWithSlint-logo-whitebg.png)](https://slint.dev)
+
+          Licensed under Apache 2.0. The builds are not notarized; see the README for how to open the macOS app.'
+          gh release create "$GITHUB_REF_NAME" dist/* --repo "$GITHUB_REPOSITORY" --title "$GITHUB_REF_NAME" --notes "$notes" --generate-notes $pre

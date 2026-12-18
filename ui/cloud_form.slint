@@ -46,6 +46,7 @@ export global CloudForm {
     in-out property <[CloudTile]> tiles;
     in-out property <[CloudChart]> charts;
     in-out property <int> tab; // 0 overview, i + 1 = sections[i]
+    in property <bool> keychain; // the token goes into the macOS Keychain, else into a private file
     in-out property <string> auth; // "token", "wrangler" or "cf"
     in-out property <string> cli-missing; // tool to install, "" if none
     in-out property <string> cli-log; // output of a running login or install

@@ -1,6 +1,6 @@
 //! Cloudflare page: token in the Keychain + API reads. Every function blocks; call from a background thread.
 use ops_core::tr;
-use ops_cloudflare::{login_shell_path, valid_token, Account, Cf, Client, Keychain, Kind, Row, Section, Shell, Stats, TokenStore, Tool, API_BASE};
+use ops_cloudflare::{login_shell_path, valid_token, Account, Cf, Client, Kind, Row, Section, Shell, Stats, SystemStore, TokenStore, Tool, API_BASE};
 use ops_core::OnLine;
 use std::path::PathBuf;
 use std::sync::{Arc, OnceLock};
@@ -67,7 +67,7 @@ pub struct Cloud {
 impl Default for Cloud {
     fn default() -> Self {
         let dir = PathBuf::from(std::env::var("HOME").unwrap_or_default()).join(".config/ops-toolbox");
-        Cloud { store: Arc::new(Keychain), base: API_BASE.into(), mode_file: dir.join("cloudflare-auth"), shell: Arc::default() }
+        Cloud { store: Arc::new(SystemStore), base: API_BASE.into(), mode_file: dir.join("cloudflare-auth"), shell: Arc::default() }
     }
 }
 

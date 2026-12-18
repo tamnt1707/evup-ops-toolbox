@@ -2,6 +2,8 @@
 name = "ops-app"
 edition.workspace = true
 version.workspace = true
+license.workspace = true
+repository.workspace = true
 
 [dependencies]
 ops-cloudflare = { path = "../cloudflare" }

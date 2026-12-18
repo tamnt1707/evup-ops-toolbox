@@ -6,6 +6,8 @@ members = ["crates/core", "crates/aws",
 [workspace.package]
 edition = "2021"
 version = "0.1.0"
+license = "Apache-2.0"
+repository = "https://github.com/tamnt1707/evup-ops-toolbox"
 
 [profile.release]
 opt-level = "s"
