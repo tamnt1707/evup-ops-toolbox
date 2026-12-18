@@ -6,6 +6,8 @@ All notable changes to this project are written here. The format follows
 
 ## [Unreleased]
 
+## [0.2.0] - 2026-12-18
+
 ### Added
 
 - Cloudflare: click a resource on any tab to see its details and its own 7-day charts.

@@ -344,7 +344,7 @@ pub(crate) fn check_id(id: &str) -> Result<(), String> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::io::{BufRead, BufReader, Write};
+    use std::io::{BufRead, BufReader, Read, Write};
     use std::sync::{Arc, Mutex};
 
     /// Fake HTTP server on 127.0.0.1; `route(path)` returns (status, body). Records request line and Authorization.
@@ -359,12 +359,18 @@ mod tests {
                 let mut r = BufReader::new(s.try_clone().unwrap());
                 let (mut first, mut line, mut auth) = (String::new(), String::new(), String::new());
                 r.read_line(&mut first).unwrap();
+                let mut body_len = 0u64;
                 while r.read_line(&mut line).unwrap() > 2 {
                     if line.to_lowercase().starts_with("authorization:") {
                         auth = line.trim().to_string();
                     }
+                    if let Some(n) = line.to_lowercase().strip_prefix("content-length:") {
+                        body_len = n.trim().parse().unwrap_or(0);
+                    }
                     line.clear();
                 }
+                // An unread POST body would reset the connection when it closes.
+                std::io::copy(&mut r.by_ref().take(body_len), &mut std::io::sink()).unwrap();
                 let path = first.split(' ').nth(1).unwrap().to_string();
                 log.lock().unwrap().push(format!("{} | {auth}", first.trim()));
                 let (status, body) = route(&path);
