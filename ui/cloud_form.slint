@@ -32,6 +32,7 @@ export struct CloudSection {
     zones: bool,
     rows: [CloudRow],
     charts: [CloudChart],
+    loaded: bool, // fetched when its tab is first opened
 }
 
 // State and actions of the Cloudflare page; Rust reads and writes through this global.
@@ -46,6 +47,7 @@ export global CloudForm {
     in-out property <[CloudTile]> tiles;
     in-out property <[CloudChart]> charts;
     in-out property <int> tab; // 0 overview, i + 1 = sections[i]
+    in-out property <bool> overview-loaded;
     in property <bool> keychain; // the token goes into the macOS Keychain, else into a private file
     in-out property <string> auth; // "token", "wrangler" or "cf"
     in-out property <string> cli-missing; // tool to install, "" if none
@@ -57,6 +59,7 @@ export global CloudForm {
     in-out property <[CloudRow]> dns-rows;
 
     callback load();
+    callback open-tab();
     callback reload();
     callback account-changed();
     callback save-token();

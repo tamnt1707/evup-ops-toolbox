@@ -20,7 +20,7 @@ A small native app for macOS and Linux for everyday DevOps chores, written in Ru
 
 **Cloudflare (read-only)**
 - Dashboard for the last 7 days: Worker requests and errors, domain traffic, R2 storage.
-- One tab per service (domains and their DNS records, Workers, Pages, D1, R2, KV, Queues, Tunnels), each with its charts.
+- One tab per service (domains and their DNS records, Workers, Pages, D1, R2, KV, Queues, Tunnels), each with its charts. A tab is fetched when you open it; Refresh fetches again.
 
 **Languages:** English (default) and Vietnamese, switched from the sidebar.
 

@@ -1,7 +1,7 @@
 import { ScrollView, LineEdit, ComboBox } from "std-widgets.slint";
 import { Theme } from "theme.slint";
 import { TunnelForm } from "tunnel_form.slint";
-import { Btn, Pill, Card, Modal } from "components.slint";
+import { Btn, Pill, Card, Modal, LoadingRow } from "components.slint";
 import { TunnelRow } from "theme.slint";
 
 component Picker inherits VerticalLayout {
@@ -23,7 +23,8 @@ component Picker inherits VerticalLayout {
         }
         Btn { text: "↻"; clicked => { root.rescan(); } }
     }
-    if root.note != "": Text { text: root.note; font-size: 11px; color: root.note == @tr("Scanning…") ? Theme.muted : Theme.bad; wrap: word-wrap; }
+    if root.note == @tr("Scanning…"): LoadingRow { text: root.note; }
+    if root.note != "" && root.note != @tr("Scanning…"): Text { text: root.note; font-size: 11px; color: Theme.bad; wrap: word-wrap; }
 }
 
 component Field inherits VerticalLayout {

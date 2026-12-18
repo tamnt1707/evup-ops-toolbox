@@ -1,3 +1,4 @@
+import { Spinner } from "std-widgets.slint";
 import { Theme } from "theme.slint";
 
 // kind: 0 secondary (outline), 1 primary (accent), 2 danger (red), 3 muted text, red on hover
@@ -166,4 +167,26 @@ export component Tab inherits Rectangle {
         mouse-cursor: pointer;
         clicked => { root.clicked(); }
     }
+}
+
+// The one loading state of the app: a spinner and what is going on, centred in the space it gets.
+export component Loading inherits VerticalLayout {
+    in property <string> text: @tr("Loading…");
+    alignment: center;
+    spacing: 14px;
+    padding: 24px;
+    HorizontalLayout {
+        alignment: center;
+        Spinner { indeterminate: true; width: 44px; height: 44px; }
+    }
+    Text { text: root.text; font-size: 14px; font-weight: 600; color: Theme.text-dim; horizontal-alignment: center; wrap: word-wrap; }
+}
+
+// The same, on one line, for inside a form.
+export component LoadingRow inherits HorizontalLayout {
+    in property <string> text: @tr("Loading…");
+    alignment: start;
+    spacing: 8px;
+    Spinner { indeterminate: true; width: 20px; height: 20px; }
+    Text { text: root.text; font-size: 13px; font-weight: 600; color: Theme.text-dim; vertical-alignment: center; }
 }

@@ -25,7 +25,7 @@ pub struct Section {
     pub rows: Result<Vec<Row>, String>,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum Kind {
     Zones,
     Workers,

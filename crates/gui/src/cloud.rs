@@ -1,10 +1,10 @@
 //! Cloudflare page: connects `CloudForm` (Slint global) to `ops_app::cloud`. Network calls run on background threads.
 use crate::{AppWindow, CloudBar, CloudChart, CloudForm, CloudRow, CloudSection, CloudTile};
-use ops_app::cloud::{Cloud, Connect, Overview};
+use ops_app::cloud::{Cloud, Connect, Page};
 use ops_app::dashboard;
 use ops_cloudflare::{Kind, Row, Tool};
 use ops_core::OnLine;
-use slint::{ComponentHandle, ModelRc, SharedString, VecModel};
+use slint::{ComponentHandle, Model, ModelRc, SharedString, VecModel};
 use std::cell::RefCell;
 use std::sync::atomic::{AtomicU64, Ordering};
 
@@ -27,66 +27,84 @@ fn chart_model(c: dashboard::Chart) -> CloudChart {
     CloudChart { title: c.title.into(), error: c.error.into(), bars: ModelRc::new(VecModel::from(bars)), horizontal: c.horizontal, bad: c.bad }
 }
 
-fn dashboard_models(ui: &AppWindow, stats: &ops_cloudflare::Stats) {
+/// Empty every tab, so each is fetched again when opened.
+fn reset(ui: &AppWindow) {
     let g = ui.global::<CloudForm>();
-    let tiles: Vec<CloudTile> = dashboard::tiles(stats)
-        .into_iter()
-        .map(|t| CloudTile { label: t.label.into(), value: t.value.into(), note: t.note.into() })
+    let sections: Vec<CloudSection> = Kind::ALL
+        .iter()
+        .map(|k| CloudSection {
+            name: k.title().into(),
+            title: k.title().into(),
+            error: "".into(),
+            zones: *k == Kind::Zones,
+            rows: rows(Vec::new()),
+            charts: ModelRc::new(VecModel::from(Vec::<CloudChart>::new())),
+            loaded: false,
+        })
         .collect();
-    let charts: Vec<CloudChart> = dashboard::charts(stats).into_iter().map(chart_model).collect();
-    g.set_tiles(ModelRc::new(VecModel::from(tiles)));
-    g.set_charts(ModelRc::new(VecModel::from(charts)));
+    g.set_sections(ModelRc::new(VecModel::from(sections)));
+    g.set_overview_loaded(false);
 }
 
-fn show(ui: &AppWindow, o: Option<Overview>) {
+fn show(ui: &AppWindow, page: Option<Page>) {
     let g = ui.global::<CloudForm>();
-    let Some(o) = o else {
+    let Some(page) = page else {
         g.set_connected(false);
-        g.set_sections(ModelRc::new(VecModel::from(Vec::<CloudSection>::new())));
         return;
     };
-    let names: Vec<SharedString> = o.accounts.iter().map(|a| a.name.as_str().into()).collect();
-    let index = o.accounts.iter().position(|a| a.id == o.account_id).unwrap_or(0);
-    ACCOUNT_IDS.with(|ids| *ids.borrow_mut() = o.accounts.iter().map(|a| a.id.clone()).collect());
+    let names: Vec<SharedString> = page.accounts.iter().map(|a| a.name.as_str().into()).collect();
+    let index = page.accounts.iter().position(|a| a.id == page.account_id).unwrap_or(0);
+    ACCOUNT_IDS.with(|ids| *ids.borrow_mut() = page.accounts.iter().map(|a| a.id.clone()).collect());
     g.set_accounts(ModelRc::new(VecModel::from(names)));
     g.set_account_index(index as i32);
-    g.set_auth(o.auth.name().into());
-    dashboard_models(ui, &o.stats);
-    let charts = dashboard::charts(&o.stats);
-    let sections: Vec<CloudSection> = o
-        .sections
-        .into_iter()
-        .map(|s| {
-            let zones = s.kind == Kind::Zones;
-            let own: Vec<CloudChart> = charts.iter().filter(|c| c.service == s.kind).cloned().map(chart_model).collect();
+    g.set_auth(page.auth.name().into());
+    let charts = dashboard::charts(&page.stats);
+    match page.section {
+        None => {
+            let tiles: Vec<CloudTile> = dashboard::tiles(&page.stats)
+                .into_iter()
+                .map(|t| CloudTile { label: t.label.into(), value: t.value.into(), note: t.note.into() })
+                .collect();
+            g.set_tiles(ModelRc::new(VecModel::from(tiles)));
+            g.set_charts(ModelRc::new(VecModel::from(charts.into_iter().map(chart_model).collect::<Vec<_>>())));
+            g.set_overview_loaded(true);
+        }
+        Some(s) => {
+            let own: Vec<CloudChart> = charts.into_iter().filter(|c| c.service == s.kind).map(chart_model).collect();
             let (title, error, list) = match s.rows {
                 Ok(list) => (format!("{}  ·  {}", s.kind.title(), list.len()), String::new(), list),
                 Err(e) => (s.kind.title().to_string(), e, Vec::new()),
             };
-            CloudSection {
-                name: s.kind.title().into(),
-                title: title.into(),
-                error: error.into(),
-                zones,
-                rows: rows(list),
-                charts: ModelRc::new(VecModel::from(own)),
+            if let Some(i) = Kind::ALL.iter().position(|k| *k == s.kind) {
+                g.get_sections().set_row_data(
+                    i,
+                    CloudSection {
+                        name: s.kind.title().into(),
+                        title: title.into(),
+                        error: error.into(),
+                        zones: s.kind == Kind::Zones,
+                        rows: rows(list),
+                        charts: ModelRc::new(VecModel::from(own)),
+                        loaded: true,
+                    },
+                );
             }
-        })
-        .collect();
-    g.set_sections(ModelRc::new(VecModel::from(sections)));
+        }
+    }
     g.set_connected(true);
 }
 
-/// Run `job` and then reload the whole page for the selected account.
+/// Run `job` and then load the open tab for the selected account.
 fn refresh(ui: &AppWindow, cloud: &Cloud, job: impl FnOnce(&Cloud) -> Result<(), String> + Send + 'static) {
     let g = ui.global::<CloudForm>();
     g.set_busy(true);
     g.set_error("".into());
     let account = ACCOUNT_IDS.with(|ids| ids.borrow().get(g.get_account_index().max(0) as usize).cloned()).unwrap_or_default();
+    let tab = usize::try_from(g.get_tab() - 1).ok().and_then(|i| Kind::ALL.get(i).copied());
     let gen = LOAD_GEN.fetch_add(1, Ordering::SeqCst) + 1;
     let (weak, cloud) = (ui.as_weak(), cloud.clone());
     std::thread::spawn(move || {
-        let out = job(&cloud).and_then(|()| cloud.overview(&account));
+        let out = job(&cloud).and_then(|()| cloud.load(&account, tab));
         let _ = weak.upgrade_in_event_loop(move |ui| {
             if LOAD_GEN.load(Ordering::SeqCst) != gen {
                 return;
@@ -94,7 +112,7 @@ fn refresh(ui: &AppWindow, cloud: &Cloud, job: impl FnOnce(&Cloud) -> Result<(),
             let g = ui.global::<CloudForm>();
             g.set_busy(false);
             match out {
-                Ok(o) => show(&ui, o),
+                Ok(page) => show(&ui, page),
                 Err(e) => g.set_error(e.into()),
             }
         });
@@ -144,6 +162,7 @@ fn use_tool(ui: &AppWindow, cloud: &Cloud, name: &str, install: bool) {
     g.set_cli_log("".into());
     g.set_cli_missing("".into());
     let (log, weak) = (log_to(ui), ui.as_weak());
+    reset(ui);
     refresh(ui, cloud, move |c| {
         if install {
             c.install(tool, log.clone())?;
@@ -174,20 +193,40 @@ pub fn wire(ui: &AppWindow) {
     on!(on_load, |ui, c| {
         let g = ui.global::<CloudForm>();
         if !g.get_connected() && !g.get_busy() {
+            reset(&ui);
             refresh(&ui, c, |_| Ok(()));
         }
     });
-    on!(on_reload, |ui, c| refresh(&ui, c, |_| Ok(())));
-    on!(on_account_changed, |ui, c| refresh(&ui, c, |_| Ok(())));
+    on!(on_open_tab, |ui, c| {
+        let g = ui.global::<CloudForm>();
+        let loaded = match usize::try_from(g.get_tab() - 1) {
+            Ok(i) => g.get_sections().row_data(i).is_some_and(|s| s.loaded),
+            Err(_) => g.get_overview_loaded(),
+        };
+        if !loaded {
+            refresh(&ui, c, |_| Ok(()));
+        }
+    });
+    on!(on_reload, |ui, c| {
+        c.forget();
+        reset(&ui);
+        refresh(&ui, c, |_| Ok(()))
+    });
+    on!(on_account_changed, |ui, c| {
+        reset(&ui);
+        refresh(&ui, c, |_| Ok(()))
+    });
     on!(on_save_token, |ui, c| {
         let g = ui.global::<CloudForm>();
         let token = g.get_token().to_string();
         g.set_token("".into()); // do not keep the token in the UI
+        reset(&ui);
         refresh(&ui, c, move |c| c.save_token(&token));
     });
     on!(on_forget_token, |ui, c| {
         ui.global::<CloudForm>().set_connected(false);
         ACCOUNT_IDS.with(|ids| ids.borrow_mut().clear());
+        reset(&ui);
         refresh(&ui, c, |c| c.disconnect());
     });
     let (c, w) = (cloud.clone(), ui.as_weak());

@@ -135,7 +135,7 @@ impl Client {
         Ok(v.pointer("/data/viewer/accounts/0/rows").and_then(Value::as_array).cloned().unwrap_or_default())
     }
 
-    fn workers(&self, account: &str, dates: &[String]) -> Result<Workers, String> {
+    fn workers_on(&self, account: &str, dates: &[String]) -> Result<Workers, String> {
         let rows = self.account_rows(
             account,
             "workersInvocationsAdaptive(limit: 10000, filter: {date_geq: $from, date_leq: $to}) { sum { requests errors } dimensions { date scriptName } }",
@@ -144,7 +144,7 @@ impl Client {
         Ok(workers_from(dates, &rows))
     }
 
-    fn storage(&self, account: &str, dates: &[String]) -> Result<Vec<(String, u64)>, String> {
+    fn storage_on(&self, account: &str, dates: &[String]) -> Result<Vec<(String, u64)>, String> {
         let rows = self.account_rows(
             account,
             "r2StorageAdaptiveGroups(limit: 10000, filter: {date_geq: $from, date_leq: $to}) { max { payloadSize } dimensions { date bucketName } }",
@@ -153,7 +153,7 @@ impl Client {
         Ok(storage_from(&rows))
     }
 
-    fn traffic(&self, zones: &[String], dates: &[String]) -> Result<Vec<Day>, String> {
+    fn traffic_on(&self, zones: &[String], dates: &[String]) -> Result<Vec<Day>, String> {
         let mut rows = Vec::new();
         for chunk in zones.chunks(MAX_ZONES) {
             chunk.iter().try_for_each(|z| check_id(z))?;
@@ -169,20 +169,18 @@ impl Client {
         Ok(by_day(dates, &rows, ("sum", "bytes")))
     }
 
-    /// Statistics of the last `DAYS` days. Each part fails on its own.
-    pub fn stats(&self, account: &str, zones: &[String]) -> Stats {
-        let dates = window();
-        std::thread::scope(|s| {
-            let w = s.spawn(|| self.workers(account, &dates));
-            let t = s.spawn(|| self.traffic(zones, &dates));
-            let storage = self.storage(account, &dates);
-            let lost = || tr!("internal error", "lỗi nội bộ");
-            Stats {
-                workers: w.join().unwrap_or_else(|_| Err(lost())),
-                traffic: t.join().unwrap_or_else(|_| Err(lost())),
-                storage,
-            }
-        })
+    // Statistics of the last `DAYS` days, one call per part so a page only asks for what it shows.
+
+    pub fn workers_stats(&self, account: &str) -> Result<Workers, String> {
+        self.workers_on(account, &window())
+    }
+
+    pub fn traffic_stats(&self, zones: &[String]) -> Result<Vec<Day>, String> {
+        self.traffic_on(zones, &window())
+    }
+
+    pub fn storage_stats(&self, account: &str) -> Result<Vec<(String, u64)>, String> {
+        self.storage_on(account, &window())
     }
 }
 
@@ -210,26 +208,27 @@ fn grouped(r: &Value) -> Value {
 }
 
 impl Cf {
-    /// The same statistics as `Client::stats`, for every zone of the account.
-    pub fn stats(&self, account: &str) -> Stats {
+    fn rows_on(&self, account: &str, sql: &str, dates: &[String]) -> Result<Vec<Value>, String> {
+        check_id(account)?;
+        let from = format!("{}T00:00:00Z", dates.first().map_or("", String::as_str));
+        let to = format!("{}T23:59:59Z", dates.last().map_or("", String::as_str));
+        Ok(self.query(account, sql, &from, &to)?.iter().map(grouped).collect())
+    }
+
+    // The same statistics as `Client`; traffic covers every zone of the account.
+
+    pub fn workers_stats(&self, account: &str) -> Result<Workers, String> {
         let dates = window();
-        let rows = |sql: &str| -> Result<Vec<Value>, String> {
-            check_id(account)?;
-            let from = format!("{}T00:00:00Z", dates.first().map_or("", String::as_str));
-            let to = format!("{}T23:59:59Z", dates.last().map_or("", String::as_str));
-            Ok(self.query(account, sql, &from, &to)?.iter().map(grouped).collect())
-        };
-        std::thread::scope(|s| {
-            let w = s.spawn(|| rows(WORKERS_SQL));
-            let t = s.spawn(|| rows(TRAFFIC_SQL));
-            let storage = rows(STORAGE_SQL);
-            let lost = || tr!("internal error", "lỗi nội bộ");
-            Stats {
-                workers: w.join().unwrap_or_else(|_| Err(lost())).map(|r| workers_from(&dates, &r)),
-                traffic: t.join().unwrap_or_else(|_| Err(lost())).map(|r| by_day(&dates, &r, ("sum", "bytes"))),
-                storage: storage.map(|r| storage_from(&r)),
-            }
-        })
+        Ok(workers_from(&dates, &self.rows_on(account, WORKERS_SQL, &dates)?))
+    }
+
+    pub fn traffic_stats(&self, account: &str) -> Result<Vec<Day>, String> {
+        let dates = window();
+        Ok(by_day(&dates, &self.rows_on(account, TRAFFIC_SQL, &dates)?, ("sum", "bytes")))
+    }
+
+    pub fn storage_stats(&self, account: &str) -> Result<Vec<(String, u64)>, String> {
+        Ok(storage_from(&self.rows_on(account, STORAGE_SQL, &window())?))
     }
 }
 
@@ -255,7 +254,8 @@ esac
         std::fs::write(&bin, script).unwrap();
         std::fs::set_permissions(&bin, std::fs::Permissions::from_mode(0o755)).unwrap();
         let shell = crate::cli::Shell { path: "/usr/bin:/bin".into(), cwd: d.path().into() };
-        let s = Cf { shell, bin: bin.to_string_lossy().into_owned() }.stats("a1");
+        let cf = Cf { shell, bin: bin.to_string_lossy().into_owned() };
+        let s = Stats { workers: cf.workers_stats("a1"), traffic: cf.traffic_stats("a1"), storage: cf.storage_stats("a1") };
         let w = s.workers.unwrap();
         assert_eq!(w.top, [("web".to_string(), 30), ("api".to_string(), 10)]);
         assert_eq!(w.days.last().unwrap(), &Day { date: today.clone(), requests: 40, second: 2 });

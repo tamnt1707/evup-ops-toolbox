@@ -273,3 +273,6 @@ msgstr "Chỉ đọc · dùng đăng nhập dòng lệnh của bạn"
 
 msgid "Read-only · token stored on this computer"
 msgstr "Chỉ đọc · token lưu trên máy này"
+
+msgid "Connecting to Cloudflare…"
+msgstr "Đang kết nối Cloudflare…"

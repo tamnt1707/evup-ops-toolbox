@@ -1,9 +1,10 @@
 //! Cloudflare page: token in the Keychain + API reads. Every function blocks; call from a background thread.
 use ops_core::tr;
-use ops_cloudflare::{login_shell_path, valid_token, Account, Cf, Client, Kind, Row, Section, Shell, Stats, SystemStore, TokenStore, Tool, API_BASE};
+use ops_cloudflare::{login_shell_path, valid_token, Account, Cf, Client, Day, Kind, Row, Section, Shell, Stats, SystemStore, TokenStore, Tool, Workers, API_BASE};
 use ops_core::OnLine;
+use std::collections::HashMap;
 use std::path::PathBuf;
-use std::sync::{Arc, OnceLock};
+use std::sync::{Arc, Mutex, OnceLock};
 
 /// How the app authenticates to Cloudflare.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -30,13 +31,28 @@ pub enum Connect {
     Missing(Tool),
 }
 
+/// What one tab of the page shows: the overview (statistics only) or one service.
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub struct Overview {
+pub struct Page {
     pub auth: Auth,
     pub accounts: Vec<Account>,
     pub account_id: String,
-    pub sections: Vec<Section>,
+    pub tab: Option<Kind>,
+    /// The service's resources; `None` on the overview.
+    pub section: Option<Section>,
+    /// Only the parts this tab draws are filled in; the rest stay empty.
     pub stats: Stats,
+}
+
+/// What has been fetched for the current account. Failures are not kept, so they are retried.
+#[derive(Default)]
+struct Cache {
+    account: String,
+    accounts: Option<Vec<Account>>,
+    sections: HashMap<Kind, Vec<Row>>,
+    workers: Option<Workers>,
+    traffic: Option<Vec<Day>>,
+    storage: Option<Vec<(String, u64)>>,
 }
 
 /// Where the resources come from: the REST API, or `cf` commands.
@@ -62,18 +78,19 @@ pub struct Cloud {
     mode_file: PathBuf,
     /// Looked up from the login shell the first time it is needed.
     shell: Arc<OnceLock<Shell>>,
+    cache: Arc<Mutex<Cache>>,
 }
 
 impl Default for Cloud {
     fn default() -> Self {
         let dir = PathBuf::from(std::env::var("HOME").unwrap_or_default()).join(".config/ops-toolbox");
-        Cloud { store: Arc::new(SystemStore), base: API_BASE.into(), mode_file: dir.join("cloudflare-auth"), shell: Arc::default() }
+        Cloud { store: Arc::new(SystemStore), base: API_BASE.into(), mode_file: dir.join("cloudflare-auth"), shell: Arc::default(), cache: Arc::default() }
     }
 }
 
 impl Cloud {
     pub fn with_parts(store: Arc<dyn TokenStore>, base: &str, mode_file: PathBuf, shell: Shell) -> Cloud {
-        Cloud { store, base: base.into(), mode_file, shell: Arc::new(OnceLock::from(shell)) }
+        Cloud { store, base: base.into(), mode_file, shell: Arc::new(OnceLock::from(shell)), cache: Arc::default() }
     }
 
     fn shell(&self) -> &Shell {
@@ -87,7 +104,17 @@ impl Cloud {
             .map_or(Auth::Token, Auth::Cli)
     }
 
+    /// Drop everything fetched, so the next load asks Cloudflare again.
+    pub fn forget(&self) {
+        *self.cache() = Cache::default();
+    }
+
+    fn cache(&self) -> std::sync::MutexGuard<'_, Cache> {
+        self.cache.lock().unwrap_or_else(|e| e.into_inner())
+    }
+
     fn set_auth(&self, auth: Auth) -> Result<(), String> {
+        self.forget();
         match auth {
             Auth::Cli(t) => ops_core::atomic_write(&self.mode_file, t.name()).map_err(|e| e.to_string()),
             Auth::Token => match std::fs::remove_file(&self.mode_file) {
@@ -133,7 +160,10 @@ impl Cloud {
     /// Stop using Cloudflare here. A tool keeps its own login; only a saved token is deleted.
     pub fn disconnect(&self) -> Result<(), String> {
         match self.auth() {
-            Auth::Token => self.store.delete(),
+            Auth::Token => {
+                self.forget();
+                self.store.delete()
+            }
             Auth::Cli(_) => self.set_auth(Auth::Token),
         }
     }
@@ -154,12 +184,17 @@ impl Cloud {
         }
     }
 
-    /// An empty or unknown `account` falls back to the first one.
-    pub fn overview(&self, account: &str) -> Result<Option<Overview>, String> {
+    /// Fetch what one tab needs, and nothing else. An empty or unknown `account` falls back to the first one.
+    /// `None` = nothing to connect with yet.
+    pub fn load(&self, account: &str, tab: Option<Kind>) -> Result<Option<Page>, String> {
         let Some(source) = self.source()? else { return Ok(None) };
-        let accounts = match &source {
-            Source::Api(c) => c.accounts()?,
-            Source::Cf(c) => c.shell.cf_accounts(&c.bin)?,
+        let cached = self.cache().accounts.clone();
+        let accounts = match cached {
+            Some(a) => a,
+            None => match &source {
+                Source::Api(c) => c.accounts()?,
+                Source::Cf(c) => c.shell.cf_accounts(&c.bin)?,
+            },
         };
         let id = accounts
             .iter()
@@ -167,24 +202,91 @@ impl Cloud {
             .or_else(|| accounts.first())
             .map(|a| a.id.clone())
             .ok_or_else(|| tr!("This login sees no account", "Đăng nhập này không thấy account nào"))?;
-        let sections: Vec<Section> = std::thread::scope(|s| {
-            let jobs: Vec<_> = Kind::ALL.iter().map(|&k| (k, s.spawn({ let (c, id) = (&source, &id); move || c.section(id, k) }))).collect();
-            jobs.into_iter()
-                .map(|(kind, j)| j.join().unwrap_or(Section { kind, rows: Err(tr!("internal error", "lỗi nội bộ")) }))
-                .collect()
-        });
-        let stats = match &source {
-            Source::Api(c) => {
-                let zones: Vec<String> = sections
-                    .iter()
-                    .filter(|s| s.kind == Kind::Zones)
-                    .flat_map(|s| s.rows.iter().flatten().map(|r| r.id.clone()))
-                    .collect();
-                c.stats(&id, &zones)
+        {
+            let mut c = self.cache();
+            if c.account != id {
+                *c = Cache { account: id.clone(), ..Cache::default() };
             }
-            Source::Cf(c) => c.stats(&id),
-        };
-        Ok(Some(Overview { auth: self.auth(), accounts, account_id: id, sections, stats }))
+            c.accounts = Some(accounts.clone());
+        }
+        let section = tab.map(|kind| self.section(&source, &id, kind));
+        let wants = |k: Kind| tab.is_none() || tab == Some(k);
+        let mut stats = Stats { workers: Ok(Workers { days: Vec::new(), top: Vec::new() }), traffic: Ok(Vec::new()), storage: Ok(Vec::new()) };
+        std::thread::scope(|s| {
+            let w = wants(Kind::Workers).then(|| s.spawn(|| self.workers(&source, &id)));
+            let t = wants(Kind::Zones).then(|| s.spawn(|| self.traffic(&source, &id)));
+            if wants(Kind::R2) {
+                stats.storage = self.storage(&source, &id);
+            }
+            let lost = || tr!("internal error", "lỗi nội bộ");
+            if let Some(w) = w {
+                stats.workers = w.join().unwrap_or_else(|_| Err(lost()));
+            }
+            if let Some(t) = t {
+                stats.traffic = t.join().unwrap_or_else(|_| Err(lost()));
+            }
+        });
+        Ok(Some(Page { auth: self.auth(), accounts, account_id: id, tab, section, stats }))
+    }
+
+    // Each of these answers from the cache when it can; the lock is not held while fetching.
+
+    fn section(&self, source: &Source, account: &str, kind: Kind) -> Section {
+        let hit = self.cache().sections.get(&kind).cloned();
+        if let Some(rows) = hit {
+            return Section { kind, rows: Ok(rows) };
+        }
+        let section = source.section(account, kind);
+        if let Ok(rows) = &section.rows {
+            let mut c = self.cache();
+            if c.account == account {
+                c.sections.insert(kind, rows.clone());
+            }
+        }
+        section
+    }
+
+    fn workers(&self, source: &Source, account: &str) -> Result<Workers, String> {
+        self.part(account, |c| &mut c.workers, || match source {
+            Source::Api(c) => c.workers_stats(account),
+            Source::Cf(c) => c.workers_stats(account),
+        })
+    }
+
+    /// The API needs the zone ids; `cf` asks for the whole account.
+    fn traffic(&self, source: &Source, account: &str) -> Result<Vec<Day>, String> {
+        self.part(account, |c| &mut c.traffic, || match source {
+            Source::Api(c) => {
+                let zones = self.section(source, account, Kind::Zones).rows?;
+                c.traffic_stats(&zones.into_iter().map(|r| r.id).collect::<Vec<_>>())
+            }
+            Source::Cf(c) => c.traffic_stats(account),
+        })
+    }
+
+    fn storage(&self, source: &Source, account: &str) -> Result<Vec<(String, u64)>, String> {
+        self.part(account, |c| &mut c.storage, || match source {
+            Source::Api(c) => c.storage_stats(account),
+            Source::Cf(c) => c.storage_stats(account),
+        })
+    }
+
+    fn part<T: Clone>(
+        &self,
+        account: &str,
+        slot: impl Fn(&mut Cache) -> &mut Option<T>,
+        fetch: impl FnOnce() -> Result<T, String>,
+    ) -> Result<T, String> {
+        let hit = slot(&mut self.cache()).clone();
+        if let Some(v) = hit {
+            return Ok(v);
+        }
+        let v = fetch()?;
+        let mut c = self.cache();
+        if c.account == account {
+            *slot(&mut c) = Some(v.clone());
+        }
+        Ok(v)
     }
 
     pub fn dns(&self, zone: &str) -> Result<Vec<Row>, String> {
@@ -234,18 +336,35 @@ mod tests {
 case "$*" in
   "auth whoami") echo '{"authenticated":true,"accounts":[{"id":"a1","name":"Me"}]}';;
   "auth login") echo "must not be called" >&2; exit 1;;
-  *) echo '[]';;
+  analytics*) echo sql >> calls; echo '{"data":[]}';;
+  *) echo "$1" >> calls; echo '[]';;
 esac"#;
         std::fs::write(&cf, script).unwrap();
         std::fs::set_permissions(&cf, std::fs::Permissions::from_mode(0o755)).unwrap();
         assert_eq!(c.connect(Tool::Cf, quiet).unwrap(), Connect::Ready);
-        let o = c.overview("").unwrap().unwrap();
-        assert_eq!((o.auth, o.account_id.as_str()), (Auth::Cli(Tool::Cf), "a1"));
-        assert!(o.stats.workers.is_err(), "the fake prints no analytics rows");
-
+        // The overview asks for the three statistics and lists nothing.
+        let calls = || {
+            let mut v: Vec<String> = std::fs::read_to_string(d.path().join("calls")).unwrap_or_default().lines().map(String::from).collect();
+            v.sort();
+            let _ = std::fs::remove_file(d.path().join("calls"));
+            v
+        };
+        let o = c.load("", None).unwrap().unwrap();
+        assert_eq!((o.auth, o.account_id.as_str(), o.section), (Auth::Cli(Tool::Cf), "a1", None));
+        assert_eq!(calls(), ["sql", "sql", "sql"]);
+        // A service tab lists only that service, and reuses statistics already fetched.
+        assert!(c.load("a1", Some(Kind::D1)).unwrap().unwrap().section.is_some());
+        assert_eq!(calls(), ["d1"]);
+        c.load("a1", Some(Kind::Workers)).unwrap();
+        assert_eq!(calls(), ["workers"]);
+        c.load("a1", Some(Kind::D1)).unwrap();
+        assert!(calls().is_empty(), "cached");
+        c.forget();
+        c.load("a1", Some(Kind::D1)).unwrap();
+        assert_eq!(calls(), ["d1"]);
         c.disconnect().unwrap();
         assert_eq!(c.auth(), Auth::Token);
-        assert_eq!(c.overview("").unwrap(), None);
+        assert_eq!(c.load("", None).unwrap(), None);
     }
 
     #[test]
@@ -254,7 +373,7 @@ esac"#;
         // Nothing listens on port 1: a network call would surface as an error instead of None.
         let d = tempfile::tempdir().unwrap();
         let c = Cloud::with_parts(mem.clone(), "http://127.0.0.1:1", d.path().join("auth"), shell(&d));
-        assert_eq!(c.overview("").unwrap(), None);
+        assert_eq!(c.load("", None).unwrap(), None);
         assert!(c.dns("z").unwrap_err().contains("No token"));
         assert!(c.save_token("short").unwrap_err().contains("look like"));
         assert!(c.save_token(&"a".repeat(40)).unwrap_err().contains("could not reach"));

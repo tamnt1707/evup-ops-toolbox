@@ -1,7 +1,7 @@
 import { ScrollView, LineEdit, ComboBox } from "std-widgets.slint";
 import { Theme } from "theme.slint";
 import { CloudForm, CloudRow, CloudSection, CloudChart } from "cloud_form.slint";
-import { Btn, Card, PageHeader, Tab } from "components.slint";
+import { Btn, Card, Loading, PageHeader, Tab } from "components.slint";
 import { StatTile, ChartCard } from "cloud_charts.slint";
 
 component Line inherits Rectangle {
@@ -43,6 +43,7 @@ export component CloudScreen inherits Rectangle {
     // page padding, scrollbar gutter and the gap between the two columns
     property <length> column: (root.width - 66px) / 2;
     property <CloudSection> current: CloudForm.sections[CloudForm.tab - 1];
+    property <bool> loaded: CloudForm.tab == 0 ? CloudForm.overview-loaded : root.current.loaded;
 
     VerticalLayout {
         padding: 20px;
@@ -53,10 +54,16 @@ export component CloudScreen inherits Rectangle {
             subtitle: CloudForm.auth == "token" || CloudForm.auth == "" ? (CloudForm.keychain ? @tr("Read-only · token stored in the Keychain") : @tr("Read-only · token stored on this computer")) : @tr("Read-only · using your command line login");
             refresh => { CloudForm.reload(); }
         }
-        if CloudForm.busy: Text { text: @tr("Loading…"); color: Theme.muted; font-size: 12px; }
         if CloudForm.error != "": Text { text: CloudForm.error; color: Theme.bad; font-size: 12px; wrap: word-wrap; }
 
-        if !CloudForm.connected: ScrollView {
+        // Nothing but the spinner until we know whether there is a connection.
+        if !CloudForm.connected && CloudForm.busy: VerticalLayout {
+            vertical-stretch: 1;
+            alignment: center;
+            Loading { text: @tr("Connecting to Cloudflare…"); }
+            if CloudForm.cli-log != "": Text { text: CloudForm.cli-log; font-family: "Menlo"; font-size: 11px; color: Theme.text-dim; horizontal-alignment: center; wrap: word-wrap; }
+        }
+        if !CloudForm.connected && !CloudForm.busy: ScrollView {
             vertical-stretch: 1;
             VerticalLayout {
                 alignment: start;
@@ -126,12 +133,14 @@ export component CloudScreen inherits Rectangle {
                 HorizontalLayout {
                     alignment: start;
                     spacing: 2px;
-                    Tab { text: @tr("Overview"); active: CloudForm.tab == 0; clicked => { CloudForm.tab = 0; view.content-y = 0px; } }
-                    for s[i] in CloudForm.sections: Tab { text: s.name; active: CloudForm.tab == i + 1; clicked => { CloudForm.tab = i + 1; view.content-y = 0px; } }
+                    Tab { text: @tr("Overview"); active: CloudForm.tab == 0; clicked => { CloudForm.tab = 0; CloudForm.open-tab(); } }
+                    for s[i] in CloudForm.sections: Tab { text: s.name; active: CloudForm.tab == i + 1; clicked => { CloudForm.tab = i + 1; CloudForm.open-tab(); } }
                 }
                 Rectangle { height: 1px; background: Theme.border; }
             }
-            view := ScrollView {
+            if !root.loaded && CloudForm.busy: Loading { vertical-stretch: 1; }
+            if !root.loaded && !CloudForm.busy: Rectangle { vertical-stretch: 1; }
+            if root.loaded: ScrollView {
                 vertical-stretch: 1;
                 VerticalLayout {
                     alignment: start;
@@ -188,7 +197,7 @@ export component CloudScreen inherits Rectangle {
                     Text { text: "DNS · " + CloudForm.dns-title; font-size: 14px; font-weight: 700; color: Theme.text; vertical-alignment: center; overflow: elide; horizontal-stretch: 1; }
                     Btn { text: @tr("Close"); clicked => { CloudForm.dns-title = ""; } }
                 }
-                if CloudForm.dns-busy: Text { text: @tr("Loading…"); color: Theme.muted; font-size: 12px; }
+                if CloudForm.dns-busy: Loading { }
                 if CloudForm.dns-error != "": Text { text: CloudForm.dns-error; color: Theme.bad; font-size: 12px; wrap: word-wrap; }
                 ScrollView {
                     vertical-stretch: 1;
