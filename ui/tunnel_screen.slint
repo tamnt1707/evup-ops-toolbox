@@ -1,7 +1,8 @@
 import { ScrollView, LineEdit, ComboBox } from "std-widgets.slint";
 import { Theme } from "theme.slint";
 import { TunnelForm } from "tunnel_form.slint";
-import { Btn, Pill, Card, PageHeader, Modal } from "components.slint";
+import { Btn, Pill, Card, Modal } from "components.slint";
+import { TunnelRow } from "theme.slint";
 
 component Picker inherits VerticalLayout {
     in property <string> label;
@@ -32,32 +33,21 @@ component Field inherits VerticalLayout {
     @children
 }
 
-export component TunnelScreen inherits Rectangle {
-    callback refresh();
-
-    VerticalLayout {
-        padding: 20px;
-        padding-top: 18px;
-        spacing: 14px;
-        PageHeader {
-            title: "Port forward";
-            subtitle: @tr("Tunnels: {0} · kubectl or AWS SSM", TunnelForm.tunnels.length);
-            action-text: @tr("＋ Add tunnel");
-            action => { TunnelForm.new-tunnel(); }
-            refresh => { root.refresh(); }
-        }
-        if TunnelForm.tunnels.length == 0: Rectangle {
-            vertical-stretch: 1;
-            Text {
-                text: @tr("No tunnel yet. Click “＋ Add tunnel” to create one.");
-                color: Theme.muted; font-size: 13px;
-                horizontal-alignment: center; vertical-alignment: center;
-            }
-        }
-        if TunnelForm.tunnels.length > 0: ScrollView {
-            VerticalLayout {
-                spacing: 8px;
-                for t in TunnelForm.tunnels: Card {
+// The tunnel list of one kind, shown as a tab of the AWS or Kubernetes page.
+export component TunnelList inherits Rectangle {
+    in property <[TunnelRow]> tunnels;
+    if root.tunnels.length == 0: Text {
+        text: @tr("No tunnel yet. Click “＋ Add tunnel” to create one.");
+        color: Theme.muted; font-size: 13px;
+        horizontal-alignment: center; vertical-alignment: center;
+    }
+    if root.tunnels.length > 0: ScrollView {
+        width: 100%;
+        height: 100%;
+        VerticalLayout {
+            alignment: start;
+            spacing: 8px;
+                for t in root.tunnels: Card {
                     highlighted: t.status == 1;
                     height: 64px;
                     HorizontalLayout {
@@ -96,10 +86,12 @@ export component TunnelScreen inherits Rectangle {
                         VerticalLayout { alignment: center; Btn { text: @tr("Delete"); kind: 3; clicked => { TunnelForm.delete-name = t.name; TunnelForm.delete-id = t.id; } } }
                     }
                 }
-            }
         }
     }
+}
 
+// Add/edit form and delete confirmation; placed over the whole page.
+export component TunnelDialogs inherits Rectangle {
     // ---- Add / edit form ----
     if TunnelForm.open: Rectangle {
         background: #000000a6;
@@ -121,11 +113,7 @@ export component TunnelScreen inherits Rectangle {
                 spacing: 10px;
                 alignment: start;
                 Text { text: TunnelForm.id == "" ? @tr("Add tunnel") : @tr("Edit tunnel"); font-size: 15px; font-weight: 700; color: Theme.text; }
-                HorizontalLayout {
-                    spacing: 10px;
-                    Field { label: @tr("Tunnel type"); ComboBox { model: ["Kubernetes (kubectl)", "AWS SSM → RDS / host"]; current-index <=> TunnelForm.type-index; selected => { TunnelForm.type-changed(); } } }
-                    Field { label: @tr("Name"); LineEdit { text <=> TunnelForm.name; placeholder-text: @tr("e.g. postgres dev"); } }
-                }
+                Field { label: @tr("Name"); LineEdit { text <=> TunnelForm.name; placeholder-text: @tr("e.g. postgres dev"); } }
 
                 if TunnelForm.type-index == 0: VerticalLayout {
                     spacing: 10px;

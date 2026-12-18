@@ -2,7 +2,8 @@ import { TunnelRow } from "theme.slint";
 
 // State and actions of the Tunnel screen; Rust reads and writes through this global.
 export global TunnelForm {
-    in-out property <[TunnelRow]> tunnels;
+    in-out property <[TunnelRow]> kube-tunnels;
+    in-out property <[TunnelRow]> ssm-tunnels;
     in-out property <[string]> context-options;
     in-out property <[string]> profile-options;
 
@@ -40,7 +41,7 @@ export global TunnelForm {
     in-out property <int> db-index;
     in-out property <string> db-note;
 
-    callback new-tunnel();
+    callback new-tunnel(int); // the type-index of the new tunnel
     callback edit-tunnel(string);
     callback save();
     callback start(string);
@@ -48,7 +49,6 @@ export global TunnelForm {
     callback remove(string);
     callback choose(string, int);
     callback rescan(string);
-    callback type-changed();
     callback context-changed();
     callback kind-changed();
     callback profile-changed();

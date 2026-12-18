@@ -45,10 +45,7 @@ fn summary(t: &TunnelSpec) -> String {
 
 pub fn push(ui: &AppWindow, s: &AppState) {
     let g = ui.global::<TunnelForm>();
-    let rows: Vec<TunnelRow> = s
-        .tunnels
-        .iter()
-        .map(|(t, st)| {
+    let row = |(t, st): &(TunnelSpec, TunnelStatus)| {
             let (code, detail) = match st {
                 TunnelStatus::Stopped => (0, String::new()),
                 TunnelStatus::Running => (1, String::new()),
@@ -67,12 +64,16 @@ pub fn push(ui: &AppWindow, s: &AppState) {
                 status: code,
                 detail: detail.into(),
             }
-        })
-        .collect();
+    };
+    let rows = |ssm: bool| {
+        let v: Vec<TunnelRow> = s.tunnels.iter().filter(|(t, _)| matches!(t.target, Target::Ssm { .. }) == ssm).map(row).collect();
+        ModelRc::new(VecModel::from(v))
+    };
     let mut ctx_opts: Vec<SharedString> = vec![tr!("Current default context", "Context mặc định hiện tại").into()];
     ctx_opts.extend(s.contexts.iter().map(|c| SharedString::from(short_name(&c.name))));
     let profiles: Vec<SharedString> = s.profiles.iter().map(|(p, _)| SharedString::from(p.name.as_str())).collect();
-    g.set_tunnels(ModelRc::new(VecModel::from(rows)));
+    g.set_kube_tunnels(rows(false));
+    g.set_ssm_tunnels(rows(true));
     g.set_context_options(ModelRc::new(VecModel::from(ctx_opts)));
     g.set_profile_options(ModelRc::new(VecModel::from(profiles)));
 }
@@ -376,14 +377,14 @@ fn load_for_type(ui: &AppWindow, ctl: &Controller) {
     }
 }
 
-fn reset_form(ui: &AppWindow, ctl: &Controller) {
+fn reset_form(ui: &AppWindow, ctl: &Controller, type_index: i32) {
     let g = ui.global::<TunnelForm>();
     let s = ctl.snapshot();
     let sel = s.selected.as_deref().and_then(|n| s.profiles.iter().position(|(p, _)| p.name == n)).unwrap_or(0);
     AUTO_NAME.with(|a| a.borrow_mut().clear());
     g.set_id("".into());
     g.set_name("".into());
-    g.set_type_index(0);
+    g.set_type_index(type_index);
     g.set_ctx_index(0);
     g.set_ns("default".into());
     g.set_kind_index(0);
@@ -399,8 +400,8 @@ fn reset_form(ui: &AppWindow, ctl: &Controller) {
     g.set_open(true);
 }
 
-fn open_new(ui: &AppWindow, ctl: &Controller) {
-    reset_form(ui, ctl);
+fn open_new(ui: &AppWindow, ctl: &Controller, type_index: i32) {
+    reset_form(ui, ctl, type_index);
     load_for_type(ui, ctl);
 }
 
@@ -408,7 +409,7 @@ fn open_edit(ui: &AppWindow, ctl: &Controller, id: &str) {
     let g = ui.global::<TunnelForm>();
     let s = ctl.snapshot();
     let Some((t, _)) = s.tunnels.iter().find(|(t, _)| t.id == id) else { return };
-    reset_form(ui, ctl);
+    reset_form(ui, ctl, i32::from(matches!(t.target, Target::Ssm { .. })));
     g.set_id(t.id.clone().into());
     g.set_name(t.name.clone().into());
     g.set_local(t.local_port.to_string().into());
@@ -499,9 +500,9 @@ pub fn wire(ui: &AppWindow, ctl: &Controller) {
     let g = ui.global::<TunnelForm>();
     {
         let (c, w) = (ctl.clone(), ui.as_weak());
-        g.on_new_tunnel(move || {
+        g.on_new_tunnel(move |type_index| {
             if let Some(ui) = w.upgrade() {
-                open_new(&ui, &c);
+                open_new(&ui, &c, type_index);
             }
         });
     }
@@ -542,7 +543,6 @@ pub fn wire(ui: &AppWindow, ctl: &Controller) {
     }
     on!(on_choose, |ui, c, what, i| choose(&ui, c, kind_from(&what), i));
     on!(on_rescan, |ui, c, what| load(&ui, c, kind_from(&what)));
-    on!(on_type_changed, |ui, c| load_for_type(&ui, c));
     on!(on_context_changed, |ui, c| load(&ui, c, NS));
     on!(on_kind_changed, |ui, c| {
         set_current(&ui.global::<TunnelForm>(), RES, "");

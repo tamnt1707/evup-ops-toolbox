@@ -1,6 +1,8 @@
 import { ScrollView, LineEdit, ComboBox } from "std-widgets.slint";
 import { Theme, ProfileRow } from "theme.slint";
-import { Btn, IconBtn, Pill, StatusPill, Card, PageHeader, Modal } from "components.slint";
+import { Btn, IconBtn, Pill, StatusPill, Card, PageHeader, Modal, Tab } from "components.slint";
+import { TunnelForm } from "tunnel_form.slint";
+import { TunnelList, TunnelDialogs } from "tunnel_screen.slint";
 import { ProfileForm } from "profile_form.slint";
 
 component FormField inherits VerticalLayout {
@@ -11,6 +13,7 @@ component FormField inherits VerticalLayout {
 }
 
 export component AwsScreen inherits Rectangle {
+    in-out property <int> tab; // 0 profiles, 1 SSM tunnels
     in property <[ProfileRow]> profiles;
     in property <string> hint;
     in-out property <string> delete-name;
@@ -28,13 +31,24 @@ export component AwsScreen inherits Rectangle {
         padding-top: 18px;
         spacing: 14px;
         PageHeader {
-            title: "AWS profile";
-            subtitle: @tr("Profiles: {0} · pick one to use in your terminal", root.profiles.length);
-            action-text: @tr("＋ Add profile");
-            action => { ProfileForm.new-profile(); }
+            title: "AWS";
+            subtitle: root.tab == 0 ? @tr("Profiles: {0} · pick one to use in your terminal", root.profiles.length)
+                : @tr("Tunnels: {0} · AWS SSM through a bastion", TunnelForm.ssm-tunnels.length);
+            action-text: root.tab == 0 ? @tr("＋ Add profile") : @tr("＋ Add tunnel");
+            action => { if root.tab == 0 { ProfileForm.new-profile(); } else { TunnelForm.new-tunnel(1); } }
             refresh => { root.refresh(); }
         }
-        if root.profiles.length == 0: Rectangle {
+        VerticalLayout {
+            HorizontalLayout {
+                alignment: start;
+                spacing: 2px;
+                Tab { text: @tr("Profiles"); active: root.tab == 0; clicked => { root.tab = 0; } }
+                Tab { text: @tr("Tunnels (SSM)"); active: root.tab == 1; clicked => { root.tab = 1; } }
+            }
+            Rectangle { height: 1px; background: Theme.border; }
+        }
+        if root.tab == 1: TunnelList { vertical-stretch: 1; tunnels: TunnelForm.ssm-tunnels; }
+        if root.tab == 0 && root.profiles.length == 0: Rectangle {
             vertical-stretch: 1;
             Text {
                 text: @tr("No profile found in ~/.aws/config");
@@ -42,7 +56,7 @@ export component AwsScreen inherits Rectangle {
                 horizontal-alignment: center; vertical-alignment: center;
             }
         }
-        if root.profiles.length > 0: ScrollView {
+        if root.tab == 0 && root.profiles.length > 0: ScrollView {
             VerticalLayout {
                 spacing: 8px;
                 for p in root.profiles: Card {
@@ -79,7 +93,7 @@ export component AwsScreen inherits Rectangle {
                 }
             }
         }
-        Card {
+        if root.tab == 0: Card {
             height: 74px;
             VerticalLayout {
                 padding: 12px;
@@ -103,6 +117,8 @@ export component AwsScreen inherits Rectangle {
             }
         }
     }
+
+    TunnelDialogs { }
 
     if root.delete-name != "": Modal {
         title: @tr("Delete profile {0}?", root.delete-name);

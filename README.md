@@ -13,7 +13,7 @@ A small native macOS app for everyday DevOps chores, written in Rust with [Slint
 - Shows the contexts in your kubeconfig, flags EKS and production ones, and sets the default context.
 - Only the `current-context` line is rewritten; the rest of the file is left byte for byte.
 
-**Tunnels**
+**Tunnels** (port forwards live on the Kubernetes page, SSM tunnels on the AWS page)
 - `kubectl port-forward` to a service or pod.
 - AWS SSM port forwarding to an RDS database (or any host) through an EC2 bastion.
 - Namespaces, services, pods, instances and databases are scanned for you (read-only) and picked from lists.

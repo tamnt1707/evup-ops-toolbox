@@ -143,3 +143,27 @@ export component Modal inherits Rectangle {
         }
     }
 }
+
+// Underlined tab used to split a page into sections.
+export component Tab inherits Rectangle {
+    in property <string> text;
+    in property <bool> active;
+    callback clicked;
+    height: 28px;
+    HorizontalLayout {
+        padding-left: 8px;
+        padding-right: 8px;
+        Text {
+            text: root.text;
+            font-size: 12px;
+            font-weight: root.active ? 700 : 500;
+            color: root.active || ta.has-hover ? Theme.text : Theme.muted;
+            vertical-alignment: center;
+        }
+    }
+    Rectangle { y: parent.height - 2px; height: 2px; background: root.active ? Theme.accent : transparent; }
+    ta := TouchArea {
+        mouse-cursor: pointer;
+        clicked => { root.clicked(); }
+    }
+}

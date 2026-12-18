@@ -47,8 +47,7 @@ export component Sidebar inherits Rectangle {
         // New entry = one Item line here + one screen in app.slint.
         Item { label: "AWS"; active: root.page == 0; clicked => { root.page = 0; } }
         Item { label: "Kubernetes"; active: root.page == 1; clicked => { root.page = 1; } }
-        Item { label: "Tunnel"; active: root.page == 2; clicked => { root.page = 2; } }
-        Item { label: "Cloudflare"; active: root.page == 3; clicked => { root.page = 3; } }
+        Item { label: "Cloudflare"; active: root.page == 2; clicked => { root.page = 2; } }
         Rectangle { vertical-stretch: 1; }
         HorizontalLayout {
             spacing: 6px;

@@ -1,8 +1,11 @@
 import { ScrollView } from "std-widgets.slint";
 import { Theme, ContextRow } from "theme.slint";
-import { Btn, Pill, StatusPill, Card, PageHeader, Modal } from "components.slint";
+import { Btn, Pill, StatusPill, Card, PageHeader, Modal, Tab } from "components.slint";
+import { TunnelForm } from "tunnel_form.slint";
+import { TunnelList, TunnelDialogs } from "tunnel_screen.slint";
 
 export component K8sScreen inherits Rectangle {
+    in-out property <int> tab; // 0 contexts, 1 port forwards
     in property <[ContextRow]> contexts;
     in-out property <string> confirm-name;
     callback set-default(string);
@@ -13,11 +16,24 @@ export component K8sScreen inherits Rectangle {
         padding-top: 18px;
         spacing: 14px;
         PageHeader {
-            title: "Kubernetes context";
-            subtitle: @tr("Contexts: {0} · set the default for kubectl", root.contexts.length);
+            title: "Kubernetes";
+            subtitle: root.tab == 0 ? @tr("Contexts: {0} · set the default for kubectl", root.contexts.length)
+                : @tr("Tunnels: {0} · kubectl port-forward", TunnelForm.kube-tunnels.length);
+            action-text: root.tab == 0 ? "" : @tr("＋ Add tunnel");
+            action => { TunnelForm.new-tunnel(0); }
             refresh => { root.refresh(); }
         }
-        if root.contexts.length == 0: Rectangle {
+        VerticalLayout {
+            HorizontalLayout {
+                alignment: start;
+                spacing: 2px;
+                Tab { text: "Contexts"; active: root.tab == 0; clicked => { root.tab = 0; } }
+                Tab { text: "Port forward"; active: root.tab == 1; clicked => { root.tab = 1; } }
+            }
+            Rectangle { height: 1px; background: Theme.border; }
+        }
+        if root.tab == 1: TunnelList { vertical-stretch: 1; tunnels: TunnelForm.kube-tunnels; }
+        if root.tab == 0 && root.contexts.length == 0: Rectangle {
             vertical-stretch: 1;
             Text {
                 text: @tr("No context found in ~/.kube/config");
@@ -25,7 +41,7 @@ export component K8sScreen inherits Rectangle {
                 horizontal-alignment: center; vertical-alignment: center;
             }
         }
-        if root.contexts.length > 0: ScrollView {
+        if root.tab == 0 && root.contexts.length > 0: ScrollView {
             VerticalLayout {
                 spacing: 8px;
                 for c in root.contexts: Card {
@@ -72,6 +88,8 @@ export component K8sScreen inherits Rectangle {
             }
         }
     }
+
+    TunnelDialogs { }
 
     if root.confirm-name != "": Modal {
         title: @tr("Make a PROD context the default?");

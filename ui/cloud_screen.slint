@@ -1,7 +1,7 @@
 import { ScrollView, LineEdit, ComboBox } from "std-widgets.slint";
 import { Theme } from "theme.slint";
 import { CloudForm, CloudRow, CloudSection, CloudChart } from "cloud_form.slint";
-import { Btn, Card, PageHeader } from "components.slint";
+import { Btn, Card, PageHeader, Tab } from "components.slint";
 import { StatTile, ChartCard } from "cloud_charts.slint";
 
 component Line inherits Rectangle {
@@ -22,29 +22,6 @@ component Line inherits Rectangle {
     ta := TouchArea {
         enabled: root.clickable;
         mouse-cursor: root.clickable ? pointer : default;
-        clicked => { root.clicked(); }
-    }
-}
-
-component Tab inherits Rectangle {
-    in property <string> text;
-    in property <bool> active;
-    callback clicked;
-    height: 28px;
-    HorizontalLayout {
-        padding-left: 8px;
-        padding-right: 8px;
-        Text {
-            text: root.text;
-            font-size: 12px;
-            font-weight: root.active ? 700 : 500;
-            color: root.active || ta.has-hover ? Theme.text : Theme.muted;
-            vertical-alignment: center;
-        }
-    }
-    Rectangle { y: parent.height - 2px; height: 2px; background: root.active ? Theme.accent : transparent; }
-    ta := TouchArea {
-        mouse-cursor: pointer;
         clicked => { root.clicked(); }
     }
 }

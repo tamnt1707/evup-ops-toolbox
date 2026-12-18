@@ -7,7 +7,6 @@ import { CloudScreen } from "cloud_screen.slint";
 import { Sidebar } from "sidebar.slint";
 import { AwsScreen } from "aws_screen.slint";
 import { K8sScreen } from "k8s_screen.slint";
-import { TunnelScreen } from "tunnel_screen.slint";
 
 export { ProfileRow, ContextRow, TunnelRow, TunnelForm, ProfileForm, CloudForm, CloudRow, CloudSection, CloudTile, CloudBar, CloudChart, AppLang }
 
@@ -27,7 +26,10 @@ export component AppWindow inherits Window {
     in property <string> error;
     in-out property <string> delete-name;
     in property <string> delete-warning;
-    in-out property <int> page: 0;
+    in-out property <int> page: 0; // 0 AWS, 1 Kubernetes, 2 Cloudflare
+    // kept here so each page reopens on the tab it was left on
+    in-out property <int> aws-tab;
+    in-out property <int> k8s-tab;
 
     callback request-delete(string);
     callback delete-profile(string);
@@ -39,8 +41,10 @@ export component AppWindow inherits Window {
     callback refresh();
 
     changed page => {
+        TunnelForm.open = false;
+        TunnelForm.delete-id = "";
         root.refresh();
-        if root.page == 3 { CloudForm.load(); }
+        if root.page == 2 { CloudForm.load(); }
     }
 
     HorizontalLayout {
@@ -58,6 +62,7 @@ export component AppWindow inherits Window {
             Rectangle {
                 vertical-stretch: 1;
                 if root.page == 0: AwsScreen {
+                    tab <=> root.aws-tab;
                     profiles: root.profiles;
                     hint: root.hint;
                     delete-name <=> root.delete-name;
@@ -70,9 +75,9 @@ export component AppWindow inherits Window {
                     copy-hint => { root.copy-hint(); }
                     refresh => { root.refresh(); }
                 }
-                if root.page == 2: TunnelScreen { refresh => { root.refresh(); } }
-                if root.page == 3: CloudScreen { }
+                if root.page == 2: CloudScreen { }
                 if root.page == 1: K8sScreen {
+                    tab <=> root.k8s-tab;
                     contexts: root.contexts;
                     set-default(n) => { root.set-default(n); }
                     refresh => { root.refresh(); }

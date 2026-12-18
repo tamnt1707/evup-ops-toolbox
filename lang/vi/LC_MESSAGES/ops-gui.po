@@ -151,9 +151,6 @@ msgstr "CÔNG CỤ"
 msgid "Scanning…"
 msgstr "Đang quét…"
 
-msgid "Tunnels: {0} · kubectl or AWS SSM"
-msgstr "{0} tunnel · kubectl hoặc AWS SSM"
-
 msgid "＋ Add tunnel"
 msgstr "＋ Thêm tunnel"
 
@@ -183,9 +180,6 @@ msgstr "Thêm tunnel"
 
 msgid "Edit tunnel"
 msgstr "Sửa tunnel"
-
-msgid "Tunnel type"
-msgstr "Loại tunnel"
 
 msgid "Name"
 msgstr "Tên"
@@ -237,3 +231,15 @@ msgstr "Chưa có dữ liệu"
 
 msgid "Overview"
 msgstr "Tổng quan"
+
+msgid "Profiles"
+msgstr "Profile"
+
+msgid "Tunnels (SSM)"
+msgstr "Tunnel (SSM)"
+
+msgid "Tunnels: {0} · AWS SSM through a bastion"
+msgstr "{0} tunnel · AWS SSM qua bastion"
+
+msgid "Tunnels: {0} · kubectl port-forward"
+msgstr "{0} tunnel · kubectl port-forward"
