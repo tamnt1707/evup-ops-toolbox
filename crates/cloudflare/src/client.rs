@@ -140,15 +140,8 @@ impl Client {
     }
 
     fn get(&self, path: &str) -> Result<Value, (u16, String)> {
-        let mut res = self
-            .agent
-            .get(format!("{}{path}", self.base))
-            .header("Authorization", format!("Bearer {}", self.token))
-            .call()
-            .map_err(|e| (0, tr!("could not reach Cloudflare: {e}", "không gọi được Cloudflare: {e}")))?;
-        let status = res.status().as_u16();
-        let body = res.body_mut().read_to_string().map_err(|e| (status, tr!("could not read the response: {e}", "không đọc được phản hồi: {e}")))?;
-        let v: Value = serde_json::from_str(&body).map_err(|_| (status, tr!("Cloudflare returned HTTP {status}", "Cloudflare trả HTTP {status}")))?;
+        let res = self.agent.get(format!("{}{path}", self.base)).header("Authorization", format!("Bearer {}", self.token)).call();
+        let (status, v) = read_json(res)?;
         if (200..300).contains(&status) && v.get("success").and_then(Value::as_bool) == Some(true) {
             return Ok(v);
         }
@@ -159,6 +152,22 @@ impl Client {
             .filter(|m| !m.is_empty())
             .unwrap_or_else(|| format!("HTTP {status}"));
         Err((status, msg))
+    }
+
+    /// POST used only for read queries (GraphQL has no GET form here).
+    pub(crate) fn post_query(&self, path: &str, body: &Value) -> Result<Value, String> {
+        let res = self
+            .agent
+            .post(format!("{}{path}", self.base))
+            .header("Authorization", format!("Bearer {}", self.token))
+            .header("Content-Type", "application/json")
+            .send(body.to_string());
+        let (status, v) = read_json(res).map_err(|(_, m)| m)?;
+        if (200..300).contains(&status) || v.get("errors").and_then(|e| e.get(0)).is_some() {
+            Ok(v)
+        } else {
+            Err(tr!("Cloudflare returned HTTP {status}", "Cloudflare trả HTTP {status}"))
+        }
     }
 
     /// Merge all pages of a list. `per_page = None` means no paging parameters.
@@ -236,7 +245,15 @@ impl Client {
     }
 }
 
-fn check_id(id: &str) -> Result<(), String> {
+fn read_json(res: Result<ureq::http::Response<ureq::Body>, ureq::Error>) -> Result<(u16, Value), (u16, String)> {
+    let mut res = res.map_err(|e| (0, tr!("could not reach Cloudflare: {e}", "không gọi được Cloudflare: {e}")))?;
+    let status = res.status().as_u16();
+    let body = res.body_mut().read_to_string().map_err(|e| (status, tr!("could not read the response: {e}", "không đọc được phản hồi: {e}")))?;
+    let v = serde_json::from_str(&body).map_err(|_| (status, tr!("Cloudflare returned HTTP {status}", "Cloudflare trả HTTP {status}")))?;
+    Ok((status, v))
+}
+
+pub(crate) fn check_id(id: &str) -> Result<(), String> {
     if !id.is_empty() && id.chars().all(|c| c.is_ascii_alphanumeric() || c == '-') {
         Ok(())
     } else {

@@ -1,0 +1,90 @@
+import { Theme } from "theme.slint";
+import { CloudBar, CloudChart, CloudTile } from "cloud_form.slint";
+import { Card } from "components.slint";
+
+// Headline number with its label and one line of context.
+export component StatTile inherits Card {
+    in property <CloudTile> data;
+    VerticalLayout {
+        padding: 12px;
+        spacing: 4px;
+        Text { text: root.data.label; font-size: 11px; color: Theme.text-dim; overflow: elide; }
+        Text { text: root.data.value; font-size: 24px; font-weight: 700; color: Theme.text; overflow: elide; }
+        Text { text: root.data.note; font-size: 10px; color: Theme.muted; overflow: elide; }
+    }
+}
+
+// One column per day. Only the peak is labelled; hovering shows any other value.
+component Columns inherits HorizontalLayout {
+    in property <[CloudBar]> bars;
+    in property <color> tint;
+    spacing: 2px;
+    for b in root.bars: Rectangle {
+        horizontal-stretch: 1;
+        height: 130px;
+        ta := TouchArea { }
+        Text {
+            text: b.value;
+            y: 104px - column.height - 16px;
+            width: 100%;
+            horizontal-alignment: center;
+            font-size: 10px;
+            color: ta.has-hover ? Theme.text : Theme.text-dim;
+            visible: b.peak || ta.has-hover;
+        }
+        column := Rectangle {
+            width: min(24px, parent.width - 4px);
+            height: b.ratio > 0 ? max(2px, 86px * b.ratio) : 0px;
+            x: (parent.width - self.width) / 2;
+            y: 104px - self.height;
+            background: ta.has-hover ? root.tint.brighter(20%) : root.tint;
+            border-top-left-radius: 4px;
+            border-top-right-radius: 4px;
+        }
+        // baseline
+        Rectangle { y: 104px; height: 1px; width: parent.width + 2px; background: Theme.border; }
+        Text { text: b.label; y: 110px; width: 100%; horizontal-alignment: center; font-size: 10px; color: Theme.muted; }
+    }
+}
+
+// Ranked named values, longest first.
+component HBars inherits VerticalLayout {
+    in property <[CloudBar]> bars;
+    spacing: 8px;
+    alignment: start;
+    for b in root.bars: VerticalLayout {
+        spacing: 3px;
+        HorizontalLayout {
+            spacing: 8px;
+            Text { text: b.label; font-size: 11px; color: Theme.text; overflow: elide; horizontal-stretch: 1; }
+            Text { text: b.value; font-size: 11px; color: Theme.text-dim; }
+        }
+        Rectangle {
+            height: 8px;
+            Rectangle {
+                x: 0;
+                width: b.ratio > 0 ? max(2px, parent.width * b.ratio) : 0px;
+                background: Theme.accent;
+                border-top-right-radius: 4px;
+                border-bottom-right-radius: 4px;
+            }
+        }
+    }
+}
+
+export component ChartCard inherits Card {
+    in property <CloudChart> data;
+    VerticalLayout {
+        padding: 12px;
+        spacing: 10px;
+        alignment: start;
+        Text { text: root.data.title; font-size: 12px; font-weight: 700; color: Theme.text; overflow: elide; }
+        if root.data.error != "": Text { text: root.data.error; font-size: 11px; color: Theme.bad; wrap: word-wrap; }
+        if root.data.error == "" && root.data.bars.length == 0: Text { text: @tr("No data"); font-size: 11px; color: Theme.muted; }
+        if root.data.error == "" && root.data.bars.length > 0 && !root.data.horizontal: Columns {
+            bars: root.data.bars;
+            tint: root.data.bad ? Theme.bad : Theme.accent;
+        }
+        if root.data.error == "" && root.data.bars.length > 0 && root.data.horizontal: HBars { bars: root.data.bars; }
+    }
+}

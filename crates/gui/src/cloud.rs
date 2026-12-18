@@ -1,6 +1,7 @@
 //! Cloudflare page: connects `CloudForm` (Slint global) to `ops_app::cloud`. Network calls run on background threads.
-use crate::{AppWindow, CloudForm, CloudRow, CloudSection};
+use crate::{AppWindow, CloudBar, CloudChart, CloudForm, CloudRow, CloudSection, CloudTile};
 use ops_app::cloud::{Cloud, Overview};
+use ops_app::dashboard;
 use ops_cloudflare::{Kind, Row};
 use slint::{ComponentHandle, ModelRc, SharedString, VecModel};
 use std::cell::RefCell;
@@ -19,6 +20,27 @@ fn rows(v: Vec<Row>) -> ModelRc<CloudRow> {
     ModelRc::new(VecModel::from(v))
 }
 
+fn dashboard_models(ui: &AppWindow, stats: &ops_cloudflare::Stats) {
+    let g = ui.global::<CloudForm>();
+    let tiles: Vec<CloudTile> = dashboard::tiles(stats)
+        .into_iter()
+        .map(|t| CloudTile { label: t.label.into(), value: t.value.into(), note: t.note.into() })
+        .collect();
+    let charts: Vec<CloudChart> = dashboard::charts(stats)
+        .into_iter()
+        .map(|c| {
+            let bars: Vec<CloudBar> = c
+                .bars
+                .into_iter()
+                .map(|b| CloudBar { label: b.label.into(), value: b.value.into(), ratio: b.ratio, peak: b.peak })
+                .collect();
+            CloudChart { title: c.title.into(), error: c.error.into(), bars: ModelRc::new(VecModel::from(bars)), horizontal: c.horizontal, bad: c.bad }
+        })
+        .collect();
+    g.set_tiles(ModelRc::new(VecModel::from(tiles)));
+    g.set_charts(ModelRc::new(VecModel::from(charts)));
+}
+
 fn show(ui: &AppWindow, o: Option<Overview>) {
     let g = ui.global::<CloudForm>();
     let Some(o) = o else {
@@ -31,6 +53,7 @@ fn show(ui: &AppWindow, o: Option<Overview>) {
     ACCOUNT_IDS.with(|ids| *ids.borrow_mut() = o.accounts.iter().map(|a| a.id.clone()).collect());
     g.set_accounts(ModelRc::new(VecModel::from(names)));
     g.set_account_index(index as i32);
+    dashboard_models(ui, &o.stats);
     let sections: Vec<CloudSection> = o
         .sections
         .into_iter()

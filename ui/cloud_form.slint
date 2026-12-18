@@ -11,6 +11,27 @@ export struct CloudSection {
     rows: [CloudRow],
 }
 
+export struct CloudTile {
+    label: string,
+    value: string,
+    note: string,
+}
+
+export struct CloudBar {
+    label: string,
+    value: string,
+    ratio: float, // 0..1 of the largest bar
+    peak: bool,
+}
+
+export struct CloudChart {
+    title: string,
+    error: string,
+    bars: [CloudBar],
+    horizontal: bool, // named values instead of days
+    bad: bool, // drawn in the error colour
+}
+
 // State and actions of the Cloudflare page; Rust reads and writes through this global.
 export global CloudForm {
     in-out property <bool> connected;
@@ -20,6 +41,8 @@ export global CloudForm {
     in-out property <[string]> accounts;
     in-out property <int> account-index;
     in-out property <[CloudSection]> sections;
+    in-out property <[CloudTile]> tiles;
+    in-out property <[CloudChart]> charts;
 
     in-out property <string> dns-title;
     in-out property <bool> dns-busy;

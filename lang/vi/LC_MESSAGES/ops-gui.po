@@ -106,8 +106,8 @@ msgstr "Không có"
 msgid "Close"
 msgstr "Đóng"
 
-msgid "Create a Custom Token with these Read permissions:\n• Account: Account Settings, Workers Scripts, Cloudflare Pages, D1, Workers R2 Storage, Workers KV Storage, Queues, Cloudflare Tunnel\n• Zone: Zone, DNS\nDo not use the Global API Key. Do not grant Edit."
-msgstr "Tạo Custom Token với các quyền Read:\n• Account: Account Settings, Workers Scripts, Cloudflare Pages, D1, Workers R2 Storage, Workers KV Storage, Queues, Cloudflare Tunnel\n• Zone: Zone, DNS\nKhông dùng Global API Key. Đừng cấp quyền Edit."
+msgid "Create a Custom Token with these Read permissions:\n• Account: Account Settings, Workers Scripts, Cloudflare Pages, D1, Workers R2 Storage, Workers KV Storage, Queues, Cloudflare Tunnel, Account Analytics\n• Zone: Zone, DNS, Analytics\nDo not use the Global API Key. Do not grant Edit."
+msgstr "Tạo Custom Token với các quyền Read:\n• Account: Account Settings, Workers Scripts, Cloudflare Pages, D1, Workers R2 Storage, Workers KV Storage, Queues, Cloudflare Tunnel, Account Analytics\n• Zone: Zone, DNS, Analytics\nKhông dùng Global API Key. Đừng cấp quyền Edit."
 
 msgid "Logged in"
 msgstr "Đã đăng nhập"
@@ -231,3 +231,9 @@ msgstr "Xoá tunnel {0}?"
 
 msgid "The tunnel is stopped (if running) and removed from the list."
 msgstr "Tunnel sẽ bị dừng (nếu đang chạy) và xoá khỏi danh sách."
+
+msgid "No data"
+msgstr "Chưa có dữ liệu"
+
+msgid "Resources"
+msgstr "Tài nguyên"

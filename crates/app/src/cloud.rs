@@ -1,6 +1,6 @@
 //! Cloudflare page: token in the Keychain + API reads. Every function blocks; call from a background thread.
 use ops_core::tr;
-use ops_cloudflare::{valid_token, Account, Client, Keychain, Kind, Row, Section, TokenStore, API_BASE};
+use ops_cloudflare::{valid_token, Account, Client, Keychain, Kind, Row, Section, Stats, TokenStore, API_BASE};
 use std::sync::Arc;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -8,6 +8,7 @@ pub struct Overview {
     pub accounts: Vec<Account>,
     pub account_id: String,
     pub sections: Vec<Section>,
+    pub stats: Stats,
 }
 
 #[derive(Clone)]
@@ -57,13 +58,19 @@ impl Cloud {
             .or_else(|| accounts.first())
             .map(|a| a.id.clone())
             .ok_or_else(|| tr!("The token sees no account", "Token không thấy account nào"))?;
-        let sections = std::thread::scope(|s| {
+        let sections: Vec<Section> = std::thread::scope(|s| {
             let jobs: Vec<_> = Kind::ALL.iter().map(|&k| (k, s.spawn({ let (c, id) = (&client, &id); move || c.section(id, k) }))).collect();
             jobs.into_iter()
                 .map(|(kind, j)| j.join().unwrap_or(Section { kind, rows: Err(tr!("internal error", "lỗi nội bộ")) }))
                 .collect()
         });
-        Ok(Some(Overview { accounts, account_id: id, sections }))
+        let zones: Vec<String> = sections
+            .iter()
+            .filter(|s: &&Section| s.kind == Kind::Zones)
+            .flat_map(|s| s.rows.iter().flatten().map(|r| r.id.clone()))
+            .collect();
+        let stats = client.stats(&id, &zones);
+        Ok(Some(Overview { accounts, account_id: id, sections, stats }))
     }
 
     pub fn dns(&self, zone: &str) -> Result<Vec<Row>, String> {
