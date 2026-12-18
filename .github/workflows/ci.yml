@@ -44,9 +44,10 @@ jobs:
             echo "tag $GITHUB_REF_NAME does not match version $cargo_version in Cargo.toml" >&2
             exit 1
           fi
+          .github/release-notes.sh "$version" > /dev/null
           out="ops-toolbox-$version-${{ matrix.name }}"
           mkdir -p "dist/$out"
-          cp LICENSE NOTICE README.md "dist/$out/"
+          cp LICENSE NOTICE README.md CHANGELOG.md "dist/$out/"
           if [ "$RUNNER_OS" = macOS ]; then
             cargo xtask bundle ${{ matrix.target }}
             codesign --force --deep --sign - "target/bundle/Ops Toolbox.app"
@@ -73,6 +74,7 @@ jobs:
     permissions:
       contents: write
     steps:
+      - uses: actions/checkout@v7
       - uses: actions/download-artifact@v8
         with:
           path: dist
@@ -85,7 +87,11 @@ jobs:
           (cd dist && sha256sum ops-toolbox-* > SHA256SUMS)
           pre=""
           case "$GITHUB_REF_NAME" in *-*) pre="--prerelease" ;; esac
-          notes='[![Made with Slint](https://raw.githubusercontent.com/slint-ui/slint/master/logo/MadeWithSlint-logo-whitebg.png)](https://slint.dev)
+          .github/release-notes.sh "${GITHUB_REF_NAME#v}" > notes.md
+          cat >> notes.md <<'END'
 
-          Licensed under Apache 2.0. The builds are not notarized; see the README for how to open the macOS app.'
-          gh release create "$GITHUB_REF_NAME" dist/* --repo "$GITHUB_REPOSITORY" --title "$GITHUB_REF_NAME" --notes "$notes" --generate-notes $pre
+          [![Made with Slint](https://raw.githubusercontent.com/slint-ui/slint/master/logo/MadeWithSlint-logo-whitebg.png)](https://slint.dev)
+
+          Licensed under Apache 2.0. The builds are not notarized; see the README for how to open the macOS app.
+          END
+          gh release create "$GITHUB_REF_NAME" dist/* --repo "$GITHUB_REPOSITORY" --title "$GITHUB_REF_NAME" --notes-file notes.md --generate-notes $pre

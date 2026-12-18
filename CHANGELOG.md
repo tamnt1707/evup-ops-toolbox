@@ -1,0 +1,32 @@
+# Changelog
+
+All notable changes to this project are written here. The format follows
+[Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and versions follow
+[Semantic Versioning](https://semver.org/).
+
+## [Unreleased]
+
+### Added
+
+- Cloudflare: click a resource on any tab to see its details and its own 7-day charts.
+- Cloudflare: a Durable Objects tab.
+- Cloudflare: the overview shows the Workers plan and how much of its included amounts is used.
+
+### Fixed
+
+- Cloudflare figures read through the `cf` login were too high, D1 by more than ten times, because samples were weighted twice. This affects 0.1.0.
+- Cloudflare tunnels are now listed with the `cf` login.
+- D1 databases no longer show "0 tables".
+
+## [0.1.0] - 2026-12-18
+
+First release.
+
+### Added
+
+- AWS profiles: status checks, add, rename and delete, default profile.
+- EKS and Kubernetes: scan clusters, set the default context.
+- Port-forward tunnels through `kubectl` and AWS SSM.
+- Cloudflare (read-only) with an API token, Wrangler or `cf`, with charts.
+- English and Vietnamese interface.
+- Builds for macOS and Linux, x86_64 and arm64.

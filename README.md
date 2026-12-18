@@ -178,7 +178,7 @@ UI strings are written in English. Wrap Slint strings in `@tr(...)` and add the 
 
 ## Releasing
 
-Set `version` in the workspace `Cargo.toml`, commit, then push the tag `v<version>`. CI tests, builds and publishes the release; a version with a suffix (`1.2.0-rc.1`) is marked as a pre-release.
+Set `version` in the workspace `Cargo.toml`, move the `Unreleased` entries of [CHANGELOG.md](CHANGELOG.md) under `## [<version>] - <date>`, commit, then push the tag `v<version>`. CI tests, builds and publishes the release with that section as its notes, and fails if it is missing; a version with a suffix (`1.2.0-rc.1`) is marked as a pre-release.
 
 ## License
 
