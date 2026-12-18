@@ -6,6 +6,11 @@ All notable changes to this project are written here. The format follows
 
 ## [Unreleased]
 
+### Added
+
+- Cloudflare D1: the queries that read the most rows, with calls, rows per call and duration.
+- Cloudflare Workers: median and p99 CPU time, and why requests did not succeed.
+
 ### Fixed
 
 - The Cloudflare connect form no longer says `cf` cannot list tunnels, and names the Billing permission the plan card needs.

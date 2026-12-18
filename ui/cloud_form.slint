@@ -73,6 +73,7 @@ export global CloudForm {
     in-out property <string> detail-error;
     in-out property <[CloudRow]> detail-fields; // title = label, detail = value
     in-out property <[CloudChart]> detail-charts;
+    in-out property <[CloudRow]> detail-queries; // title = SQL, detail = cost
     in-out property <[CloudRow]> detail-records; // DNS records of a domain
 
     callback load();

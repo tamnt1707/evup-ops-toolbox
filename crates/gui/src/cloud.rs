@@ -265,6 +265,7 @@ pub fn wire(ui: &AppWindow) {
         g.set_detail_error("".into());
         g.set_detail_fields(rows(Vec::new()));
         g.set_detail_records(rows(Vec::new()));
+        g.set_detail_queries(rows(Vec::new()));
         g.set_detail_charts(ModelRc::new(VecModel::from(Vec::<CloudChart>::new())));
         g.set_detail_busy(true);
         let gen = DETAIL_GEN.fetch_add(1, Ordering::SeqCst) + 1;
@@ -284,6 +285,7 @@ pub fn wire(ui: &AppWindow) {
                         g.set_detail_fields(ModelRc::new(VecModel::from(fields)));
                         g.set_detail_charts(ModelRc::new(VecModel::from(d.charts.into_iter().map(chart_model).collect::<Vec<_>>())));
                         g.set_detail_records(rows(d.records));
+                        g.set_detail_queries(rows(d.queries));
                         g.set_detail_error(d.errors.join("\n").into());
                     }
                     Err(e) => g.set_detail_error(e.into()),

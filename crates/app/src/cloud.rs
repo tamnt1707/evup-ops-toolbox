@@ -1,6 +1,6 @@
 //! Cloudflare page: token in the Keychain + API reads. Every function blocks; call from a background thread.
 use ops_core::tr;
-use ops_cloudflare::{login_shell_path, valid_token, Account, Cf, Client, Day, Kind, Row, Section, Shell, Stats, SystemStore, TokenStore, Tool, Workers, API_BASE, PlanUsage};
+use ops_cloudflare::{login_shell_path, valid_token, Account, Cf, Client, Day, Kind, Row, Section, Shell, Stats, SystemStore, TokenStore, Tool, Workers, API_BASE, PlanUsage, Health, Query};
 use ops_core::OnLine;
 use crate::dashboard::{self, Chart};
 use std::collections::{BTreeMap, HashMap};
@@ -67,6 +67,8 @@ pub struct Detail {
     pub charts: Vec<Chart>,
     /// DNS records, for a domain.
     pub records: Vec<Row>,
+    /// Heaviest queries of a database: SQL as the title, its cost as the detail.
+    pub queries: Vec<Row>,
     /// Parts that could not be read.
     pub errors: Vec<String>,
 }
@@ -92,6 +94,20 @@ impl Source {
         match self {
             Source::Api(c) => c.item(account, kind, id),
             Source::Cf(c) => c.item(account, kind, id),
+        }
+    }
+
+    fn d1_queries(&self, account: &str, id: &str) -> Result<Vec<Query>, String> {
+        match self {
+            Source::Api(c) => c.d1_queries(account, id),
+            Source::Cf(c) => c.d1_queries(account, id),
+        }
+    }
+
+    fn worker_health(&self, account: &str, script: &str) -> Result<Health, String> {
+        match self {
+            Source::Api(c) => c.worker_health(account, script),
+            Source::Cf(c) => c.worker_health(account, script),
         }
     }
 
@@ -363,13 +379,21 @@ impl Cloud {
 
         let mut errors = Vec::new();
         let mut info: BTreeMap<String, String> = row.info.iter().cloned().collect();
-        let (more, usage) = std::thread::scope(|s| {
+        let (more, usage, queries, health) = std::thread::scope(|s| {
             let item = s.spawn(|| source.item(&account, kind, key));
+            let queries = (kind == Kind::D1).then(|| s.spawn(|| source.d1_queries(&account, key)));
+            let health = (kind == Kind::Workers).then(|| s.spawn(|| source.worker_health(&account, key)));
             let usage = match &source {
                 Source::Api(c) => c.usage(&account, kind, key),
                 Source::Cf(c) => c.usage(&account, kind, key),
             };
-            (item.join().unwrap_or_else(|_| Err(tr!("internal error", "lỗi nội bộ"))), usage)
+            let lost = || tr!("internal error", "lỗi nội bộ");
+            (
+                item.join().unwrap_or_else(|_| Err(lost())),
+                usage,
+                queries.map(|q| q.join().unwrap_or_else(|_| Err(lost()))),
+                health.map(|h| h.join().unwrap_or_else(|_| Err(lost()))),
+            )
         });
         match more {
             Ok(fields) => info.extend(fields),
@@ -384,6 +408,24 @@ impl Cloud {
             }
             Err(e) => errors.push(e),
         }
+        let mut extra = Vec::new();
+        match health {
+            Some(Ok(h)) => {
+                let (fields, chart) = dashboard::health(&h);
+                extra = fields;
+                charts.extend(chart);
+            }
+            Some(Err(e)) => errors.push(e),
+            None => {}
+        }
+        let queries = match queries {
+            Some(Ok(q)) => dashboard::query_lines(&q).into_iter().map(|(title, detail)| Row { id: String::new(), title, detail, info: Vec::new() }).collect(),
+            Some(Err(e)) => {
+                errors.push(e);
+                Vec::new()
+            }
+            None => Vec::new(),
+        };
         let records = match kind {
             Kind::Zones => self.dns(&row.id).unwrap_or_else(|e| {
                 errors.push(e);
@@ -391,8 +433,9 @@ impl Cloud {
             }),
             _ => Vec::new(),
         };
-        let fields = info.iter().filter_map(|(k, v)| dashboard::field(k, v)).collect();
-        Ok(Detail { fields, charts, records, errors })
+        let mut fields: Vec<(String, String)> = extra;
+        fields.extend(info.iter().filter_map(|(k, v)| dashboard::field(k, v)));
+        Ok(Detail { fields, charts, records, queries, errors })
     }
 
     pub fn dns(&self, zone: &str) -> Result<Vec<Row>, String> {

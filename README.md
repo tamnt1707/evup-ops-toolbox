@@ -22,6 +22,7 @@ A small native app for macOS and Linux for everyday DevOps chores, written in Ru
 - Dashboard for the last 7 days: Worker requests and errors, domain traffic, R2 storage.
 - One tab per service (domains, Workers, Pages, D1, R2, KV, Queues, Durable Objects, Tunnels), each with its charts.
 - The overview shows the Workers plan and how much of its included amounts is used. The figures are summed from analytics, so they are estimates, not the bill.
+- A database also lists its heaviest queries; a Worker shows its CPU time and why requests failed.
 - Click a resource for its details (for a domain, also its DNS records) and its own 7-day charts. A tab is fetched when you open it; Refresh fetches again.
 
 **Languages:** English (default) and Vietnamese, switched from the sidebar.

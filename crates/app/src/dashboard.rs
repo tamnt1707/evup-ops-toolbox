@@ -1,5 +1,5 @@
 //! Turns Cloudflare statistics into what the charts draw: labels, formatted values and bar ratios.
-use ops_cloudflare::{Day, Kind, Limit, Metric, Plan, PlanUsage, Series, Stats, Usage};
+use ops_cloudflare::{Day, Health, Kind, Query, Limit, Metric, Plan, PlanUsage, Series, Stats, Usage};
 use ops_core::tr;
 
 const TOP: usize = 6;
@@ -225,6 +225,75 @@ pub fn usage_charts(kind: Kind, usage: &Usage) -> Vec<Chart> {
         .collect()
 }
 
+const SQL_SHOWN: usize = 300;
+
+/// (SQL on one line, what it costs) per query, heaviest first.
+pub fn query_lines(queries: &[Query]) -> Vec<(String, String)> {
+    queries
+        .iter()
+        .map(|q| {
+            let mut sql = q.sql.split_whitespace().collect::<Vec<_>>().join(" ");
+            if let Some((cut, _)) = sql.char_indices().nth(SQL_SHOWN) {
+                sql.truncate(cut);
+                sql.push('…');
+            }
+            // Many rows for each call usually means a missing index.
+            let each = q.rows_read / q.calls.max(1);
+            let mut cost = tr!(
+                "{} rows read  ·  {} calls  ·  {} per call  ·  {:.1} ms",
+                "{} dòng đọc  ·  {} lần gọi  ·  {} mỗi lần  ·  {:.1} ms",
+                compact(q.rows_read),
+                compact(q.calls),
+                compact(each),
+                q.ms
+            );
+            if q.rows_written > 0 {
+                cost.push_str(&tr!("  ·  {} rows written", "  ·  {} dòng ghi", compact(q.rows_written)));
+            }
+            (sql, cost)
+        })
+        .collect()
+}
+
+/// CPU time fields and, when any request did not succeed, a chart of why.
+pub fn health(h: &Health) -> (Vec<(String, String)>, Option<Chart>) {
+    let ms = |us: u64| format!("{:.1} ms", us as f64 / 1000.0);
+    let mut fields = Vec::new();
+    if let Some((p50, p99)) = h.cpu_us {
+        fields.push((tr!("CPU time, median", "Thời gian CPU, trung vị"), ms(p50)));
+        fields.push((tr!("CPU time, p99", "Thời gian CPU, p99"), ms(p99)));
+    }
+    let total: u64 = h.outcomes.iter().map(|o| o.1).sum();
+    let mut failed: Vec<&(String, u64)> = h.outcomes.iter().filter(|o| o.0 != "success" && o.1 > 0).collect();
+    failed.sort_by(|a, b| b.1.cmp(&a.1));
+    let max = failed.first().map_or(1, |o| o.1) as f32;
+    let bars: Vec<Bar> = failed
+        .iter()
+        .map(|(status, n)| Bar {
+            label: match status.as_str() {
+                "exceededResources" => tr!("Over CPU or memory", "Quá CPU hoặc bộ nhớ"),
+                "scriptThrewException" => tr!("Exception", "Exception"),
+                "clientDisconnected" => tr!("Client left", "Client ngắt"),
+                "responseStreamDisconnected" => tr!("Stream cut off", "Stream bị cắt"),
+                "internalError" => tr!("Cloudflare error", "Lỗi Cloudflare"),
+                other => other.to_string(),
+            },
+            value: format!("{}  ·  {:.2}%", compact(*n), *n as f64 * 100.0 / total.max(1) as f64),
+            ratio: *n as f32 / max,
+            peak: false,
+        })
+        .collect();
+    let chart = (!bars.is_empty()).then(|| Chart {
+        service: Kind::Workers,
+        title: tr!("Requests that did not succeed", "Request không thành công"),
+        error: String::new(),
+        bars,
+        horizontal: true,
+        bad: true,
+    });
+    (fields, chart)
+}
+
 /// A raw field as a readable label and value; `None` for fields that only add noise.
 pub fn field(key: &str, value: &str) -> Option<(String, String)> {
     if key.starts_with("plan.") && !["plan.name", "plan.price", "plan.currency", "plan.frequency"].contains(&key) {
@@ -281,6 +350,23 @@ mod tests {
         assert_eq!(view.meters.iter().map(|m| (m.level, m.ratio)).collect::<Vec<_>>(), [(0, 0.0), (1, 0.7), (2, 1.0)]);
         assert_eq!(view.meters[2].value, "1.5K / 1K  ·  150.0%");
         assert_eq!(plan_view(&Err("denied".into())).error, "denied");
+    }
+
+    #[test]
+    fn queries_and_health_read_well() {
+        let long = format!("SELECT\n   {}", "é".repeat(400));
+        let q = Query { sql: long, calls: 4, rows_read: 2000, rows_written: 0, ms: 0.25 };
+        let (sql, cost) = query_lines(&[q]).remove(0);
+        assert!(sql.starts_with("SELECT é") && sql.ends_with('…') && sql.chars().count() == SQL_SHOWN + 1);
+        assert_eq!(cost, "2K rows read  ·  4 calls  ·  500 per call  ·  0.2 ms");
+
+        let h = Health { outcomes: vec![("success".into(), 96), ("exceededResources".into(), 1), ("clientDisconnected".into(), 3)], cpu_us: Some((2193, 11201)) };
+        let (fields, chart) = health(&h);
+        assert_eq!(fields[1].1, "11.2 ms");
+        let bars = chart.unwrap().bars;
+        assert_eq!((bars[0].label.as_str(), bars[0].value.as_str()), ("Client left", "3  ·  3.00%"));
+        assert_eq!(bars[1].label, "Over CPU or memory");
+        assert!(health(&Health::default()).1.is_none());
     }
 
     #[test]

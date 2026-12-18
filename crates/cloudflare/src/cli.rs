@@ -379,8 +379,10 @@ esac"#;
         for kind in Kind::ALL {
             cf.usage("a1", kind, "x1").unwrap();
         }
+        cf.d1_queries("a1", "x1").unwrap();
+        cf.worker_health("a1", "x1").unwrap();
         let sent = std::fs::read_to_string(d.path().join("sql")).unwrap();
-        assert!(sent.contains("events.d1Queries") && !sent.contains("sampleInterval"), "{sent}");
+        assert!(sent.contains("events.d1Queries") && !sent.contains("(sampleInterval") && !sent.contains("* sampleInterval"), "{sent}");
     }
 
     #[test]

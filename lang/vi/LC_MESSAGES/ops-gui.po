@@ -276,3 +276,6 @@ msgstr "Chỉ đọc · token lưu trên máy này"
 
 msgid "Connecting to Cloudflare…"
 msgstr "Đang kết nối Cloudflare…"
+
+msgid "Queries that read the most rows, last 7 days"
+msgstr "Truy vấn đọc nhiều dòng nhất, 7 ngày qua"

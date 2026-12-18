@@ -246,6 +246,18 @@ export component CloudScreen inherits Rectangle {
                             }
                         }
                         for c in CloudForm.detail-charts: ChartCard { data: c; width: overlay.panel - 60px; }
+                        if CloudForm.detail-queries.length > 0: Text { text: @tr("Queries that read the most rows, last 7 days"); font-size: 12px; font-weight: 700; color: Theme.text; }
+                        for q in CloudForm.detail-queries: Rectangle {
+                            border-radius: 8px;
+                            border-width: 1px;
+                            border-color: Theme.border;
+                            VerticalLayout {
+                                padding: 8px;
+                                spacing: 4px;
+                                Text { text: q.title; font-size: 11px; color: Theme.text; wrap: word-wrap; }
+                                Text { text: q.detail; font-size: 11px; color: Theme.muted; wrap: word-wrap; }
+                            }
+                        }
                         if CloudForm.detail-records.length > 0: Text { text: "DNS"; font-size: 12px; font-weight: 700; color: Theme.text; }
                         for r in CloudForm.detail-records: Line { data: r; clickable: false; }
                     }

@@ -481,6 +481,19 @@ mod tests {
     }
 
     #[test]
+    fn top_queries_and_worker_health_over_graphql() {
+        let (base, _) = server(|_| {
+            let row = r#"{"count":4,"sum":{"rowsRead":200,"rowsWritten":1,"requests":7},"avg":{"queryDurationMs":0.5},"quantiles":{"cpuTimeP50":2000,"cpuTimeP99":9000},"dimensions":{"query":"SELECT 1","status":"success"}}"#;
+            (200, format!(r#"{{"data":{{"viewer":{{"accounts":[{{"rows":[{row}]}}]}}}}}}"#))
+        });
+        let c = Client::with_base(&base, "t");
+        let q = c.d1_queries("a1", "db1").unwrap();
+        assert_eq!((q[0].sql.as_str(), q[0].calls, q[0].rows_read, q[0].rows_written), ("SELECT 1", 4, 200, 1));
+        let h = c.worker_health("a1", "api").unwrap();
+        assert_eq!((h.outcomes, h.cpu_us), (vec![("success".to_string(), 7)], Some((2000, 9000))));
+    }
+
+    #[test]
     fn token_shape() {
         assert!(crate::valid_token(&"a1_-".repeat(10)));
         for bad in ["", "short", "has space in the middle of it", "line\nbreak_aaaaaaaaaaaaaaaa"] {
