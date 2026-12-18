@@ -87,7 +87,8 @@ impl Shell {
 
     /// Accounts of the `cf` login, or an error when it is not logged in.
     pub fn cf_accounts(&self, bin: &str) -> Result<Vec<Account>, String> {
-        let out = self.run(bin, &["auth", "whoami", "--json"], LIST_TIMEOUT, None, None)?;
+        // No `--json`: cf prints JSON when not attached to a terminal, and older releases reject the flag.
+        let out = self.run(bin, &["auth", "whoami"], LIST_TIMEOUT, None, None)?;
         let v = json_in(&out.stdout).unwrap_or(Value::Null);
         if v.get("authenticated").and_then(Value::as_bool) != Some(true) || v.get("tokenValid").and_then(Value::as_bool) == Some(false) {
             return Err(tr!("cf is not logged in", "cf chưa đăng nhập"));
@@ -129,8 +130,12 @@ fn json_in(out: &str) -> Option<Value> {
     serde_json::Deserializer::from_str(&out[start..]).into_iter::<Value>().next()?.ok()
 }
 
-/// Last non-empty line of stderr; `cf` puts a JSON error record there.
+/// The error message in stderr: `cf` draws a box, or puts a JSON record on the last line.
 fn last_line(stderr: &str) -> String {
+    let boxed: Vec<&str> = stderr.lines().filter_map(|l| l.trim().strip_prefix('│')).map(str::trim).filter(|l| !l.is_empty()).collect();
+    if !boxed.is_empty() {
+        return boxed.join(" ").chars().take(200).collect();
+    }
     let line = stderr.lines().rev().map(str::trim).find(|l| !l.is_empty()).unwrap_or("");
     let message = json_in(line).and_then(|v| {
         [v.pointer("/error/message"), v.get("message"), v.get("error")].into_iter().flatten().find_map(|m| m.as_str().map(str::to_string))
@@ -155,14 +160,22 @@ impl Cf {
     fn list(&self, args: &[&str], per_page: u64, account: Option<&str>) -> Result<Vec<Value>, String> {
         let mut all = Vec::new();
         let size = per_page.to_string();
+        // Which list commands take `--per-page` differs between releases.
+        let mut paged = true;
         for page in 1..=MAX_PAGES {
             let number = page.to_string();
             let mut full = args.to_vec();
-            full.extend(["--per-page", size.as_str()]);
+            if paged {
+                full.extend(["--per-page", size.as_str()]);
+            }
             if page > 1 {
                 full.extend(["--page", number.as_str()]);
             }
-            let out = self.shell.run(&self.bin, &full, LIST_TIMEOUT, account, None)?;
+            let mut out = self.shell.run(&self.bin, &full, LIST_TIMEOUT, account, None)?;
+            if !out.status_ok && paged && out.stderr.contains("Unknown argument") {
+                paged = false;
+                out = self.shell.run(&self.bin, args, LIST_TIMEOUT, account, None)?;
+            }
             if !out.status_ok {
                 return Err(last_line(&out.stderr));
             }
@@ -172,7 +185,7 @@ impl Cf {
             let items = items.cloned().unwrap_or_default();
             let got = items.len() as u64;
             all.extend(items);
-            let more = total_pages(&out.stderr).map_or(got == per_page, |t| page < t);
+            let more = paged && total_pages(&out.stderr).map_or(got == per_page, |t| page < t);
             // R2 pages by cursor, not by number: one large page is all we ask for.
             if !more || got == 0 || args.first() == Some(&"r2") {
                 break;
@@ -187,14 +200,19 @@ impl Cf {
             let (args, per_page): (Vec<&str>, u64) = match kind {
                 Kind::Zones => (vec!["zones", "list", "--account-id", account], 50),
                 Kind::Workers => (vec!["workers", "list"], 100),
-                Kind::Pages => (vec!["pages", "list"], 10),
+                Kind::Pages => (vec!["pages", "projects", "list"], 10),
                 Kind::D1 => (vec!["d1", "list"], 100),
                 Kind::R2 => (vec!["r2", "buckets", "list"], 1000),
                 Kind::Kv => (vec!["kv", "namespaces", "list"], 100),
                 Kind::Queues => (vec!["queues", "list"], 100),
                 Kind::Tunnels => return Err(tr!("cf has no command that lists tunnels", "cf không có lệnh liệt kê tunnel")),
             };
-            let items = self.list(&args, per_page, Some(account))?;
+            let mut listed = self.list(&args, per_page, Some(account));
+            // Newer releases shorten `pages projects list` to `pages list`.
+            if kind == Kind::Pages && listed.as_ref().is_err_and(|e| e.starts_with("Unknown command")) {
+                listed = self.list(&["pages", "list"], per_page, Some(account));
+            }
+            let items = listed?;
             let mut rows: Vec<Row> = items
                 .iter()
                 .map(|v| {
@@ -249,7 +267,7 @@ mod tests {
     fn cf_lists_all_pages_for_the_chosen_account() {
         let script = r#"
 case "$*" in
-  "auth whoami --json") echo '{"authenticated":true,"tokenValid":true,"accounts":[{"id":"a1","name":"Me"}]}';;
+  "auth whoami") echo '{"authenticated":true,"tokenValid":true,"accounts":[{"id":"a1","name":"Me"}]}';;
   "workers list --per-page 100") echo '[{"id":"x","name":"'$CLOUDFLARE_ACCOUNT_ID'-b","updated_on":"2026-12-01T00:00:00Z"}]'; echo 'result_info: {"page":1,"total_pages":2}' >&2;;
   "workers list --per-page 100 --page 2") echo '[{"id":"y","name":"a"}]'; echo 'result_info: {"page":2,"total_pages":2}' >&2;;
   *) echo 'loading' >&2; echo '{"error":{"message":"no permission"}}' >&2; exit 1;;
@@ -263,6 +281,27 @@ esac"#;
         assert_eq!(cf.section("a1", Kind::D1).rows.unwrap_err(), "no permission");
         assert!(cf.section("a1", Kind::Tunnels).rows.is_err());
         assert!(cf.dns_records("../x").is_err());
+    }
+
+    /// Behaviour recorded from cf 0.15: no `--json` flag, no paging on queues, Pages under `projects`.
+    #[test]
+    fn copes_with_the_commands_of_cf_0_15() {
+        let script = r#"
+box() { echo '  -h, --help  Show help' >&2; echo '┌ Error' >&2; echo "│ $1" >&2; echo '└' >&2; exit 1; }
+case "$*" in
+  "auth whoami") echo '{"authenticated":true,"accounts":[{"id":"a1","name":"Me"}]}';;
+  "queues list") echo '[{"queue_id":"q1","queue_name":"jobs"}]';;
+  queues*) box 'Unknown arguments: per-page, perPage';;
+  "pages projects list --per-page 10") echo '[{"id":"p1","name":"site"}]';;
+  pages*) box 'Unknown command: list';;
+  *) box 'Authentication error';;
+esac"#;
+        let (_d, shell, bin) = fake("cf", script);
+        assert_eq!(shell.cf_accounts(&bin).unwrap().len(), 1);
+        let cf = Cf { shell, bin };
+        assert_eq!(cf.section("a1", Kind::Queues).rows.unwrap().len(), 1);
+        assert_eq!(cf.section("a1", Kind::Pages).rows.unwrap().len(), 1);
+        assert_eq!(cf.section("a1", Kind::D1).rows.unwrap_err(), "Authentication error");
     }
 
     #[test]

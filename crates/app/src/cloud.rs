@@ -183,7 +183,7 @@ impl Cloud {
                 c.stats(&id, &zones)
             }
             Source::Cf(_) => {
-                let none = || tr!("cf has no analytics query. Charts need an API token or Wrangler", "cf không có lệnh lấy thống kê. Biểu đồ cần API token hoặc Wrangler");
+                let none = || tr!("Charts are not supported with cf yet. Use an API token or Wrangler", "Chưa hỗ trợ biểu đồ khi dùng cf. Hãy dùng API token hoặc Wrangler");
                 Stats { workers: Err(none()), traffic: Err(none()), storage: Err(none()) }
             }
         };
@@ -235,7 +235,7 @@ mod tests {
         let cf = d.path().join("cf");
         let script = r#"#!/bin/sh
 case "$*" in
-  "auth whoami --json") echo '{"authenticated":true,"accounts":[{"id":"a1","name":"Me"}]}';;
+  "auth whoami") echo '{"authenticated":true,"accounts":[{"id":"a1","name":"Me"}]}';;
   "auth login") echo "must not be called" >&2; exit 1;;
   *) echo '[]';;
 esac"#;
