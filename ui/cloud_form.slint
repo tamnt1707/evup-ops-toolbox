@@ -53,10 +53,13 @@ export global CloudForm {
     in-out property <string> cli-missing; // tool to install, "" if none
     in-out property <string> cli-log; // output of a running login or install
 
-    in-out property <string> dns-title;
-    in-out property <bool> dns-busy;
-    in-out property <string> dns-error;
-    in-out property <[CloudRow]> dns-rows;
+    // The panel about one resource; empty title = closed.
+    in-out property <string> detail-title;
+    in-out property <bool> detail-busy;
+    in-out property <string> detail-error;
+    in-out property <[CloudRow]> detail-fields; // title = label, detail = value
+    in-out property <[CloudChart]> detail-charts;
+    in-out property <[CloudRow]> detail-records; // DNS records of a domain
 
     callback load();
     callback open-tab();
@@ -67,5 +70,5 @@ export global CloudForm {
     callback connect-cli(string);
     callback install-cli(string);
     callback open-token-page();
-    callback open-zone(string, string);
+    callback open-item(string, string); // row id, title
 }

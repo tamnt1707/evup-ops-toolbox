@@ -2,7 +2,8 @@
 use ops_core::tr;
 use ops_cloudflare::{login_shell_path, valid_token, Account, Cf, Client, Day, Kind, Row, Section, Shell, Stats, SystemStore, TokenStore, Tool, Workers, API_BASE};
 use ops_core::OnLine;
-use std::collections::HashMap;
+use crate::dashboard::{self, Chart};
+use std::collections::{BTreeMap, HashMap};
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex, OnceLock};
 
@@ -53,6 +54,18 @@ struct Cache {
     workers: Option<Workers>,
     traffic: Option<Vec<Day>>,
     storage: Option<Vec<(String, u64)>>,
+}
+
+/// Everything known about one resource.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Detail {
+    /// (label, value)
+    pub fields: Vec<(String, String)>,
+    pub charts: Vec<Chart>,
+    /// DNS records, for a domain.
+    pub records: Vec<Row>,
+    /// Parts that could not be read.
+    pub errors: Vec<String>,
 }
 
 /// Where the resources come from: the REST API, or `cf` commands.
@@ -289,6 +302,55 @@ impl Cloud {
         Ok(v)
     }
 
+    /// One resource of a tab already loaded. Each part fails on its own.
+    pub fn detail(&self, kind: Kind, id: &str) -> Result<Detail, String> {
+        let (account, row) = {
+            let c = self.cache();
+            let row = c.sections.get(&kind).and_then(|rows| rows.iter().find(|r| r.id == id)).cloned();
+            (c.account.clone(), row)
+        };
+        let row = row.ok_or_else(|| tr!("Refresh the list and try again", "Hãy làm mới danh sách rồi thử lại"))?;
+        let source = self.source()?.ok_or_else(|| tr!("No token yet", "Chưa có token"))?;
+        // Workers and buckets are addressed by name, everything else by id.
+        let key = if matches!(kind, Kind::Workers | Kind::R2) { row.title.as_str() } else { row.id.as_str() };
+
+        let mut errors = Vec::new();
+        let mut info: BTreeMap<String, String> = row.info.iter().cloned().collect();
+        let (more, usage) = std::thread::scope(|s| {
+            let item = s.spawn(|| match &source {
+                Source::Api(c) => c.item(&account, kind, key),
+                Source::Cf(c) => c.item(&account, kind, key),
+            });
+            let usage = match &source {
+                Source::Api(c) => c.usage(&account, kind, key),
+                Source::Cf(c) => c.usage(&account, kind, key),
+            };
+            (item.join().unwrap_or_else(|_| Err(tr!("internal error", "lỗi nội bộ"))), usage)
+        });
+        match more {
+            Ok(fields) => info.extend(fields),
+            Err(e) => errors.push(e),
+        }
+        let mut charts = Vec::new();
+        match usage {
+            Ok(u) => {
+                charts = dashboard::usage_charts(kind, &u);
+                info.extend(u.levels.iter().map(|(k, v)| (k.to_string(), v.to_string())));
+                errors.extend(Some(u.warning).filter(|w| !w.is_empty()));
+            }
+            Err(e) => errors.push(e),
+        }
+        let records = match kind {
+            Kind::Zones => self.dns(&row.id).unwrap_or_else(|e| {
+                errors.push(e);
+                Vec::new()
+            }),
+            _ => Vec::new(),
+        };
+        let fields = info.iter().filter_map(|(k, v)| dashboard::field(k, v)).collect();
+        Ok(Detail { fields, charts, records, errors })
+    }
+
     pub fn dns(&self, zone: &str) -> Result<Vec<Row>, String> {
         match self.source()?.ok_or_else(|| tr!("No token yet", "Chưa có token"))? {
             Source::Api(c) => c.dns_records(zone),
@@ -359,6 +421,7 @@ esac"#;
         assert_eq!(calls(), ["workers"]);
         c.load("a1", Some(Kind::D1)).unwrap();
         assert!(calls().is_empty(), "cached");
+        assert!(c.detail(Kind::D1, "missing").unwrap_err().contains("Refresh"));
         c.forget();
         c.load("a1", Some(Kind::D1)).unwrap();
         assert_eq!(calls(), ["d1"]);

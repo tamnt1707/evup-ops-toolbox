@@ -16,6 +16,8 @@ pub struct Row {
     pub id: String,
     pub title: String,
     pub detail: String,
+    /// Every readable field the list returned, for the detail view.
+    pub info: Vec<(String, String)>,
 }
 
 /// One group of services; an error here (e.g. missing permission) does not break the others.
@@ -34,12 +36,22 @@ pub enum Kind {
     R2,
     Kv,
     Queues,
+    DurableObjects,
     Tunnels,
 }
 
 impl Kind {
-    pub const ALL: [Kind; 8] =
-        [Kind::Zones, Kind::Workers, Kind::Pages, Kind::D1, Kind::R2, Kind::Kv, Kind::Queues, Kind::Tunnels];
+    pub const ALL: [Kind; 9] = [
+        Kind::Zones,
+        Kind::Workers,
+        Kind::Pages,
+        Kind::D1,
+        Kind::R2,
+        Kind::Kv,
+        Kind::Queues,
+        Kind::DurableObjects,
+        Kind::Tunnels,
+    ];
 
     pub fn title(self) -> &'static str {
         match self {
@@ -50,6 +62,7 @@ impl Kind {
             Kind::R2 => "R2",
             Kind::Kv => "KV",
             Kind::Queues => "Queues",
+            Kind::DurableObjects => "Durable Objects",
             Kind::Tunnels => "Tunnel",
         }
     }
@@ -64,6 +77,7 @@ impl Kind {
             Kind::R2 => "Account → Workers R2 Storage → Read",
             Kind::Kv => "Account → Workers KV Storage → Read",
             Kind::Queues => "Account → Queues → Read",
+            Kind::DurableObjects => "Account → Workers Scripts → Read",
             Kind::Tunnels => "Account → Cloudflare Tunnel → Read",
         }
     }
@@ -78,6 +92,7 @@ impl Kind {
             Kind::R2 => (format!("{a}/r2/buckets?per_page=1000"), None),
             Kind::Kv => (format!("{a}/storage/kv/namespaces"), Some(100)),
             Kind::Queues => (format!("{a}/queues"), None),
+            Kind::DurableObjects => (format!("{a}/workers/durable_objects/namespaces"), Some(100)),
             Kind::Tunnels => (format!("{a}/cfd_tunnel?is_deleted=false"), Some(100)),
         }
     }
@@ -99,7 +114,15 @@ pub(crate) fn row(kind: Kind, v: &Value) -> Row {
         }
         Kind::Workers => (text(v, "id"), text(v, "id"), tr!("modified {}", "sửa lần cuối {}", day(v, "modified_on"))),
         Kind::Pages => (text(v, "name"), text(v, "name"), text(v, "subdomain")),
-        Kind::D1 => (text(v, "uuid"), text(v, "name"), tr!("created {}", "tạo {}", day(v, "created_at"))),
+        Kind::D1 => {
+            let tables = v.get("num_tables").and_then(Value::as_u64).map(|n| tr!("{n} tables", "{n} bảng"));
+            let created = tr!("created {}", "tạo {}", day(v, "created_at"));
+            (text(v, "uuid"), text(v, "name"), [tables, Some(created)].into_iter().flatten().collect::<Vec<_>>().join("  ·  "))
+        }
+        Kind::DurableObjects => {
+            let storage = if v.get("use_sqlite").and_then(Value::as_bool) == Some(true) { "SQLite" } else { "key-value" };
+            (text(v, "id"), text(v, "name"), [text(v, "script"), text(v, "class"), storage.into()].join("  ·  "))
+        }
         Kind::R2 => (text(v, "name"), text(v, "name"), tr!("created {}", "tạo {}", day(v, "creation_date"))),
         Kind::Kv => (text(v, "id"), text(v, "title"), text(v, "id")),
         Kind::Queues => {
@@ -112,7 +135,45 @@ pub(crate) fn row(kind: Kind, v: &Value) -> Row {
         }
         Kind::Tunnels => (text(v, "id"), text(v, "name"), text(v, "status")),
     };
-    Row { id, title, detail }
+    Row { id, title, detail, info: info(v) }
+}
+
+/// Flatten an item into (key, value) pairs: scalars, lists of scalars and one level of nesting.
+pub(crate) fn info(v: &Value) -> Vec<(String, String)> {
+    // Ownership and permission blobs say nothing about the resource itself.
+    const SKIP: [&str; 7] = ["account", "owner", "tenant", "tenant_unit", "permissions", "meta", "settings"];
+    fn scalar(v: &Value) -> Option<String> {
+        match v {
+            Value::String(s) => (!s.is_empty()).then(|| s.clone()),
+            Value::Number(n) => Some(n.to_string()),
+            Value::Bool(b) => Some(if *b { tr!("yes", "có") } else { tr!("no", "không") }),
+            Value::Array(a) => {
+                let parts: Vec<String> = a
+                    .iter()
+                    .filter_map(|x| match x {
+                        Value::String(s) => Some(s.clone()),
+                        Value::Object(o) => ["name", "hostname", "script", "service", "queue_name", "colo_name"]
+                            .iter()
+                            .find_map(|k| o.get(*k).and_then(Value::as_str))
+                            .map(str::to_string),
+                        Value::Null => None,
+                        other => Some(other.to_string()),
+                    })
+                    .collect();
+                (!parts.is_empty()).then(|| parts.join(", "))
+            }
+            _ => None,
+        }
+    }
+    let Some(object) = v.as_object() else { return Vec::new() };
+    let mut out = Vec::new();
+    for (key, value) in object.iter().filter(|(k, _)| !SKIP.contains(&k.as_str())) {
+        match value {
+            Value::Object(inner) => out.extend(inner.iter().filter_map(|(k, v)| scalar(v).map(|v| (format!("{key}.{k}"), v)))),
+            other => out.extend(scalar(other).map(|v| (key.clone(), v))),
+        }
+    }
+    out
 }
 
 pub struct Client {
@@ -224,6 +285,18 @@ impl Client {
         Section { kind, rows }
     }
 
+    /// More fields about one resource than its list entry has. Empty when there is no single-item call.
+    pub fn item(&self, account: &str, kind: Kind, id: &str) -> Result<Vec<(String, String)>, String> {
+        check_id(account)?;
+        let path = match kind {
+            Kind::D1 => format!("/accounts/{account}/d1/database/{}", checked(id)?),
+            Kind::R2 => format!("/accounts/{account}/r2/buckets/{}", checked(id)?),
+            _ => return Ok(Vec::new()),
+        };
+        let v = self.get(&path).map_err(|(_, m)| m)?;
+        Ok(info(v.get("result").unwrap_or(&Value::Null)))
+    }
+
     /// DNS records of one zone.
     pub fn dns_records(&self, zone: &str) -> Result<Vec<Row>, String> {
         check_id(zone)?;
@@ -235,12 +308,19 @@ impl Client {
     }
 }
 
+/// A resource id or name that is safe to put in a URL path or a SQL string.
+pub(crate) fn checked(id: &str) -> Result<&str, String> {
+    let ok = !id.is_empty() && !id.contains("..") && id.chars().all(|c| c.is_ascii_alphanumeric() || "-_.".contains(c));
+    ok.then_some(id).ok_or_else(|| tr!("invalid ID", "ID không hợp lệ"))
+}
+
 pub(crate) fn dns_row(v: &Value) -> Row {
     let proxied = v.get("proxied").and_then(Value::as_bool) == Some(true);
     Row {
         id: text(v, "id"),
         title: format!("{}  {}", text(v, "type"), text(v, "name")),
         detail: format!("{}{}", text(v, "content"), if proxied { "  ·  proxied" } else { "" }),
+        info: Vec::new(),
     }
 }
 

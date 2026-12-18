@@ -1,7 +1,7 @@
 //! Usage statistics: from the GraphQL Analytics API (POSTed queries, never mutations), or from
 //! `cf analytics sql` when `cf` is the login.
 use crate::cli::Cf;
-use crate::client::{check_id, Client};
+use crate::client::{check_id, checked, Client, Kind};
 use ops_core::tr;
 use serde_json::{json, Value};
 use std::collections::BTreeMap;
@@ -24,6 +24,33 @@ pub struct Workers {
     pub days: Vec<Day>,
     /// (script, requests), busiest first.
     pub top: Vec<(String, u64)>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Series {
+    pub metric: Metric,
+    /// (date, value), one per day of the window.
+    pub days: Vec<(String, u64)>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Metric {
+    Requests,
+    Errors,
+    Bytes,
+    RowsRead,
+    RowsWritten,
+    Operations,
+}
+
+/// What `cf analytics` knows about one resource.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct Usage {
+    pub series: Vec<Series>,
+    /// Current levels, e.g. ("bytes", 1024), ("objects", 3).
+    pub levels: Vec<(&'static str, u64)>,
+    /// Why the levels are missing, when Cloudflare refused that part.
+    pub warning: String,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -182,6 +209,30 @@ impl Client {
     pub fn storage_stats(&self, account: &str) -> Result<Vec<(String, u64)>, String> {
         self.storage_on(account, &window())
     }
+
+    /// Daily figures of one resource. Only Workers (by script name) and domains (by zone id) have them here.
+    pub fn usage(&self, account: &str, kind: Kind, id: &str) -> Result<Usage, String> {
+        let dates = window();
+        let series = |days: Vec<Day>, second: Metric| {
+            vec![
+                Series { metric: Metric::Requests, days: days.iter().map(|d| (d.date.clone(), d.requests)).collect() },
+                Series { metric: second, days: days.iter().map(|d| (d.date.clone(), d.second)).collect() },
+            ]
+        };
+        Ok(match kind {
+            Kind::Workers => {
+                let rows = self.account_rows(
+                    account,
+                    "workersInvocationsAdaptive(limit: 10000, filter: {date_geq: $from, date_leq: $to}) { sum { requests errors } dimensions { date scriptName } }",
+                    &dates,
+                )?;
+                let own: Vec<Value> = rows.into_iter().filter(|r| dim(r, "scriptName") == id).collect();
+                Usage { series: series(by_day(&dates, &own, ("sum", "errors")), Metric::Errors), ..Usage::default() }
+            }
+            Kind::Zones => Usage { series: series(self.traffic_on(&[id.to_string()], &dates)?, Metric::Bytes), ..Usage::default() },
+            _ => Usage::default(),
+        })
+    }
 }
 
 const WORKERS_SQL: &str = "SELECT toDate(timestamp) AS day, scriptName, sum(sampleInterval) AS requests, \
@@ -212,7 +263,7 @@ impl Cf {
         check_id(account)?;
         let from = format!("{}T00:00:00Z", dates.first().map_or("", String::as_str));
         let to = format!("{}T23:59:59Z", dates.last().map_or("", String::as_str));
-        Ok(self.query(account, sql, &from, &to)?.iter().map(grouped).collect())
+        Ok(self.query(account, None, sql, &from, &to)?.iter().map(grouped).collect())
     }
 
     // The same statistics as `Client`; traffic covers every zone of the account.
@@ -229,6 +280,76 @@ impl Cf {
 
     pub fn storage_stats(&self, account: &str) -> Result<Vec<(String, u64)>, String> {
         Ok(storage_from(&self.rows_on(account, STORAGE_SQL, &window())?))
+    }
+
+    /// Daily figures of one resource. `id` is the script or bucket name for Workers and R2.
+    pub fn usage(&self, account: &str, kind: Kind, id: &str) -> Result<Usage, String> {
+        check_id(account)?;
+        let id = checked(id)?;
+        let dates = window();
+        let from = format!("{}T00:00:00Z", dates.first().map_or("", String::as_str));
+        let to = format!("{}T23:59:59Z", dates.last().map_or("", String::as_str));
+        let zone = (kind == Kind::Zones).then_some(id);
+        let run = |sql: String| self.query(account, zone, &sql, &from, &to);
+        // One query per dataset: each column after `day` becomes a series.
+        let daily = |table: &str, key: &str, columns: &[(Metric, &str)]| -> Result<Vec<Series>, String> {
+            let select: Vec<String> = columns.iter().enumerate().map(|(i, (_, c))| format!("{c} AS v{i}")).collect();
+            // A domain is selected by the request scope instead of a condition.
+            let filter = if key.is_empty() { "requestSource = 'eyeball'".to_string() } else { format!("{key} = '{id}'") };
+            let rows = run(format!(
+                "SELECT toDate(timestamp) AS day, {} FROM {table} WHERE {filter} GROUP BY day ORDER BY day LIMIT 100",
+                select.join(", ")
+            ))?;
+            Ok(columns
+                .iter()
+                .enumerate()
+                .map(|(i, (metric, _))| {
+                    let name = format!("v{i}");
+                    let value = |d: &str| rows.iter().filter(|r| r.get("day").and_then(Value::as_str) == Some(d)).map(|r| count(r, &name)).sum();
+                    Series { metric: *metric, days: dates.iter().map(|d| (d.clone(), value(d))).collect() }
+                })
+                .collect())
+        };
+        // The newest reading of a storage dataset; its failure must not hide the daily figures.
+        let newest = |usage: &mut Usage, sql: String, names: &[&'static str]| match run(sql) {
+            Ok(rows) => {
+                usage.levels = rows.first().map_or_else(Vec::new, |r| names.iter().map(|n| (*n, count(r, n))).collect());
+            }
+            Err(e) => usage.warning = e,
+        };
+        const REQUESTS: &str = "sum(sampleInterval)";
+        const ERRORS: &str = "sumIf(sampleInterval, status != 'success' AND status != 'clientDisconnected' AND status != 'responseStreamDisconnected')";
+        let only = |series| Usage { series, ..Usage::default() };
+        Ok(match kind {
+            Kind::Workers => only(daily("events.workersInvocations", "scriptName", &[(Metric::Requests, REQUESTS), (Metric::Errors, ERRORS)])?),
+            Kind::Zones => only(daily("events.httpRequests", "", &[(Metric::Requests, REQUESTS), (Metric::Bytes, "sum(edgeResponseBytes * sampleInterval)")])?),
+            Kind::D1 => only(daily(
+                "events.d1Queries",
+                "databaseId",
+                &[(Metric::Requests, REQUESTS), (Metric::RowsRead, "sum(rowsRead * sampleInterval)"), (Metric::RowsWritten, "sum(rowsWritten * sampleInterval)")],
+            )?),
+            Kind::R2 => {
+                let mut u = only(daily("events.r2CombinedOperations", "bucketName", &[(Metric::Operations, REQUESTS)])?);
+                newest(
+                    &mut u,
+                    format!("SELECT toDate(usageReportTimestamp) AS day, max(payloadSizeBytes) AS bytes, max(objectCount) AS objects FROM states.r2CombinedStorage WHERE bucketName = '{id}' GROUP BY day ORDER BY day DESC LIMIT 1"),
+                    &["bytes", "objects"],
+                );
+                u
+            }
+            Kind::Kv => {
+                let mut u = only(daily("events.kvRequests", "namespaceId", &[(Metric::Operations, REQUESTS)])?);
+                newest(
+                    &mut u,
+                    format!("SELECT toDate(timestamp) AS day, max(storedBytes) AS bytes, max(keyCount) AS keys FROM states.kvStorage WHERE namespaceId = '{id}' GROUP BY day ORDER BY day DESC LIMIT 1"),
+                    &["bytes", "keys"],
+                );
+                u
+            }
+            Kind::Queues => only(daily("events.queuesMessages", "queueId", &[(Metric::Operations, "sum(numBillableOperations * sampleInterval)")])?),
+            Kind::DurableObjects => only(daily("events.durableObjectsInvocations", "namespaceId", &[(Metric::Requests, REQUESTS), (Metric::Errors, ERRORS)])?),
+            Kind::Pages | Kind::Tunnels => Usage::default(),
+        })
     }
 }
 

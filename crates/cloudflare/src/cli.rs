@@ -2,7 +2,7 @@
 //!
 //! - Wrangler hands out its token (`wrangler auth token`), so the REST client is used as usual.
 //! - `cf` keeps its credentials to itself, so resources are listed by running its `list` commands.
-use crate::client::{check_id, day, dns_row, row, text, Account, Kind, Row, Section};
+use crate::client::{check_id, checked, day, dns_row, info, row, text, Account, Kind, Row, Section};
 use ops_core::{run_with, tr, CmdOutput, OnLine};
 use serde_json::Value;
 use std::path::PathBuf;
@@ -195,8 +195,10 @@ impl Cf {
     }
 
     /// Rows of one `cf analytics sql` query (read-only: the endpoint only runs SELECTs).
-    pub(crate) fn query(&self, account: &str, sql: &str, from: &str, to: &str) -> Result<Vec<Value>, String> {
-        let args = ["analytics", "sql", "post", "--scope-account-tag", account, "--time-range-start", from, "--time-range-end", to, "--query", sql];
+    /// `zone` narrows the scope to one domain; the endpoint refuses a `zoneTag` condition in the SQL itself.
+    pub(crate) fn query(&self, account: &str, zone: Option<&str>, sql: &str, from: &str, to: &str) -> Result<Vec<Value>, String> {
+        let (scope, tag) = zone.map_or(("--scope-account-tag", account), |z| ("--scope-zone-tag", z));
+        let args = ["analytics", "sql", "post", scope, tag, "--time-range-start", from, "--time-range-end", to, "--query", sql];
         let out = self.shell.run(&self.bin, &args, LIST_TIMEOUT, Some(account), None)?;
         if !out.status_ok {
             return Err(last_line(&out.stderr));
@@ -216,6 +218,7 @@ impl Cf {
                 Kind::R2 => (vec!["r2", "buckets", "list"], 1000),
                 Kind::Kv => (vec!["kv", "namespaces", "list"], 100),
                 Kind::Queues => (vec!["queues", "list"], 100),
+                Kind::DurableObjects => (vec!["durable-objects", "namespaces", "list"], 100),
                 Kind::Tunnels => return Err(tr!("cf has no command that lists tunnels", "cf không có lệnh liệt kê tunnel")),
             };
             let mut listed = self.list(&args, per_page, Some(account));
@@ -240,6 +243,21 @@ impl Cf {
             Ok(rows)
         })();
         Section { kind, rows }
+    }
+
+    /// More fields about one resource than its list entry has.
+    pub fn item(&self, account: &str, kind: Kind, id: &str) -> Result<Vec<(String, String)>, String> {
+        check_id(account)?;
+        let args: Vec<&str> = match kind {
+            Kind::D1 => vec!["d1", "get", checked(id)?],
+            Kind::R2 => vec!["r2", "buckets", "get", checked(id)?],
+            _ => return Ok(Vec::new()),
+        };
+        let out = self.shell.run(&self.bin, &args, LIST_TIMEOUT, Some(account), None)?;
+        if !out.status_ok {
+            return Err(last_line(&out.stderr));
+        }
+        Ok(info(&json_in(&out.stdout).ok_or_else(|| tr!("cf did not return JSON", "cf không trả về JSON"))?))
     }
 
     pub fn dns_records(&self, zone: &str) -> Result<Vec<Row>, String> {
@@ -313,6 +331,38 @@ esac"#;
         assert_eq!(cf.section("a1", Kind::Queues).rows.unwrap().len(), 1);
         assert_eq!(cf.section("a1", Kind::Pages).rows.unwrap().len(), 1);
         assert_eq!(cf.section("a1", Kind::D1).rows.unwrap_err(), "Authentication error");
+    }
+
+    #[test]
+    fn details_of_one_resource_come_from_get_and_analytics() {
+        let script = r#"
+case "$*" in
+  "d1 get db-1") echo '{"uuid":"db-1","file_size":2048,"read_replication":{"mode":"auto"},"account":{"id":"a1"},"jurisdiction":null}';;
+  *states.kvStorage*) echo '│ 503 Service Unavailable' >&2; exit 1;;
+  *"--scope-zone-tag z1"*zoneTag*) echo 'zone condition refused' >&2; exit 1;;
+  *--scope-zone-tag*) echo '{"data":[]}';;
+  *) echo '{"data":[]}';;
+esac"#;
+        let (_d, shell, bin) = fake("cf", script);
+        let cf = Cf { shell, bin };
+        let info = cf.item("a1", Kind::D1, "db-1").unwrap();
+        let keys: Vec<&str> = info.iter().map(|f| f.0.as_str()).collect();
+        assert_eq!(keys, ["file_size", "read_replication.mode", "uuid"], "owner blobs and nulls are left out");
+        assert!(cf.item("a1", Kind::Workers, "w").unwrap().is_empty(), "no single-item call");
+
+        let zone = cf.usage("a1", Kind::Zones, "z1").unwrap();
+        assert_eq!(zone.series.len(), 2);
+        assert!(zone.series.iter().all(|s| s.days.len() == crate::DAYS as usize));
+
+        // A refused storage query keeps the daily figures and says why.
+        let kv = cf.usage("a1", Kind::Kv, "ns1").unwrap();
+        assert_eq!(kv.series.len(), 1);
+        assert!(kv.levels.is_empty() && kv.warning.contains("503"), "{kv:?}");
+
+        for bad in ["x' OR 1=1 --", "../etc", ""] {
+            assert!(cf.usage("a1", Kind::Kv, bad).is_err(), "{bad:?}");
+            assert!(cf.item("a1", Kind::D1, bad).is_err(), "{bad:?}");
+        }
     }
 
     #[test]

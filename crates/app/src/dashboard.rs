@@ -1,5 +1,5 @@
 //! Turns Cloudflare statistics into what the charts draw: labels, formatted values and bar ratios.
-use ops_cloudflare::{Day, Kind, Stats};
+use ops_cloudflare::{Day, Kind, Metric, Series, Stats, Usage};
 use ops_core::tr;
 
 const TOP: usize = 6;
@@ -126,6 +126,45 @@ pub fn tiles(stats: &Stats) -> Vec<Tile> {
     ]
 }
 
+/// Column charts of one resource.
+pub fn usage_charts(kind: Kind, usage: &Usage) -> Vec<Chart> {
+    usage
+        .series
+        .iter()
+        .map(|Series { metric, days }| {
+            let (title, format, bad): (String, fn(u64) -> String, bool) = match metric {
+                Metric::Requests if kind == Kind::D1 => (tr!("Queries per day", "Truy vấn mỗi ngày"), compact, false),
+                Metric::Requests => (tr!("Requests per day", "Request mỗi ngày"), compact, false),
+                Metric::Errors => (tr!("Errors per day", "Lỗi mỗi ngày"), compact, true),
+                Metric::Bytes => (tr!("Data served per day", "Dữ liệu đã gửi mỗi ngày"), bytes, false),
+                Metric::RowsRead => (tr!("Rows read per day", "Số dòng đọc mỗi ngày"), compact, false),
+                Metric::RowsWritten => (tr!("Rows written per day", "Số dòng ghi mỗi ngày"), compact, false),
+                Metric::Operations => (tr!("Operations per day", "Số thao tác mỗi ngày"), compact, false),
+            };
+            let bars = bars(days.iter().map(|(d, n)| (short_day(d), *n)).collect(), format);
+            Chart { service: kind, title, error: String::new(), bars, horizontal: false, bad }
+        })
+        .collect()
+}
+
+/// A raw field as a readable label and value; `None` for fields that only add noise.
+pub fn field(key: &str, value: &str) -> Option<(String, String)> {
+    if key.starts_with("plan.") && !["plan.name", "plan.price", "plan.currency", "plan.frequency"].contains(&key) {
+        return None;
+    }
+    let mut label = key.replace(['_', '.'], " ");
+    if let Some(first) = label.get(0..1).map(str::to_uppercase) {
+        label.replace_range(0..1, &first);
+    }
+    let value = match value.parse::<u64>() {
+        Ok(n) if key.ends_with("size") || key.ends_with("bytes") => bytes(n),
+        // "2026-12-18T07:14:00.5Z" -> "2026-12-18 07:14"
+        _ if value.len() > 16 && value.as_bytes()[4] == b'-' && value.as_bytes()[10] == b'T' => value[..16].replace('T', " "),
+        _ => value.to_string(),
+    };
+    Some((label, value))
+}
+
 pub fn charts(stats: &Stats) -> Vec<Chart> {
     vec![
         chart(Kind::Workers, tr!("Worker requests per day", "Request Workers mỗi ngày"), &stats.workers, false, false, |w| {
@@ -153,6 +192,15 @@ pub fn charts(stats: &Stats) -> Vec<Chart> {
 mod tests {
     use super::*;
     use ops_cloudflare::Workers;
+
+    #[test]
+    fn fields_are_readable() {
+        let f = |k, v| field(k, v).map(|(l, v)| format!("{l}={v}"));
+        assert_eq!(f("file_size", "2048").unwrap(), "File size=2 KB");
+        assert_eq!(f("created_at", "2026-12-04T10:20:30Z").unwrap(), "Created at=2026-12-04 10:20");
+        assert_eq!(f("read_replication.mode", "auto").unwrap(), "Read replication mode=auto");
+        assert_eq!(f("plan.legacy_id", "free"), None);
+    }
 
     #[test]
     fn formats_compact_numbers_and_bytes() {

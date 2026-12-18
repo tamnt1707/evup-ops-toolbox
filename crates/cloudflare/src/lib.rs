@@ -2,7 +2,7 @@
 mod cli;
 mod client;
 mod stats;
-pub use stats::{Day, Stats, Workers, DAYS};
+pub use stats::{Day, Metric, Series, Stats, Usage, Workers, DAYS};
 mod token;
 
 pub use cli::*;

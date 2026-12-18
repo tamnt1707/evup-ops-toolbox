@@ -10,7 +10,7 @@ use std::sync::atomic::{AtomicU64, Ordering};
 
 /// Sequence number of the latest load; older results are dropped.
 static LOAD_GEN: AtomicU64 = AtomicU64::new(0);
-static DNS_GEN: AtomicU64 = AtomicU64::new(0);
+static DETAIL_GEN: AtomicU64 = AtomicU64::new(0);
 
 thread_local! {
     static ACCOUNT_IDS: RefCell<Vec<String>> = const { RefCell::new(Vec::new()) };
@@ -245,26 +245,36 @@ pub fn wire(ui: &AppWindow) {
         let _ = std::process::Command::new(if cfg!(target_os = "macos") { "open" } else { "xdg-open" }).arg("https://dash.cloudflare.com/profile/api-tokens").spawn();
     });
     let (c, w) = (cloud.clone(), ui.as_weak());
-    g.on_open_zone(move |id, name| {
+    g.on_open_item(move |id, title| {
         let Some(ui) = w.upgrade() else { return };
         let g = ui.global::<CloudForm>();
-        g.set_dns_title(name);
-        g.set_dns_error("".into());
-        g.set_dns_rows(rows(Vec::new()));
-        g.set_dns_busy(true);
-        let gen = DNS_GEN.fetch_add(1, Ordering::SeqCst) + 1;
+        let Some(kind) = usize::try_from(g.get_tab() - 1).ok().and_then(|i| Kind::ALL.get(i).copied()) else { return };
+        g.set_detail_title(title);
+        g.set_detail_error("".into());
+        g.set_detail_fields(rows(Vec::new()));
+        g.set_detail_records(rows(Vec::new()));
+        g.set_detail_charts(ModelRc::new(VecModel::from(Vec::<CloudChart>::new())));
+        g.set_detail_busy(true);
+        let gen = DETAIL_GEN.fetch_add(1, Ordering::SeqCst) + 1;
         let (c, w, id) = (c.clone(), ui.as_weak(), id.to_string());
         std::thread::spawn(move || {
-            let out = c.dns(&id);
+            let out = c.detail(kind, &id);
             let _ = w.upgrade_in_event_loop(move |ui| {
-                if DNS_GEN.load(Ordering::SeqCst) != gen {
+                if DETAIL_GEN.load(Ordering::SeqCst) != gen {
                     return;
                 }
                 let g = ui.global::<CloudForm>();
-                g.set_dns_busy(false);
+                g.set_detail_busy(false);
                 match out {
-                    Ok(list) => g.set_dns_rows(rows(list)),
-                    Err(e) => g.set_dns_error(e.into()),
+                    Ok(d) => {
+                        let fields: Vec<CloudRow> =
+                            d.fields.into_iter().map(|(k, v)| CloudRow { id: "".into(), title: k.into(), detail: v.into() }).collect();
+                        g.set_detail_fields(ModelRc::new(VecModel::from(fields)));
+                        g.set_detail_charts(ModelRc::new(VecModel::from(d.charts.into_iter().map(chart_model).collect::<Vec<_>>())));
+                        g.set_detail_records(rows(d.records));
+                        g.set_detail_error(d.errors.join("\n").into());
+                    }
+                    Err(e) => g.set_detail_error(e.into()),
                 }
             });
         });
