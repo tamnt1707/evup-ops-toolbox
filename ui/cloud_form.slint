@@ -1,0 +1,36 @@
+export struct CloudRow {
+    id: string,
+    title: string,
+    detail: string,
+}
+
+export struct CloudSection {
+    title: string,
+    error: string,
+    zones: bool,
+    rows: [CloudRow],
+}
+
+// Trạng thái và hành động của trang Cloudflare; Rust đọc/ghi qua global này.
+export global CloudForm {
+    in-out property <bool> connected;
+    in-out property <bool> busy;
+    in-out property <string> error;
+    in-out property <string> token;
+    in-out property <[string]> accounts;
+    in-out property <int> account-index;
+    in-out property <[CloudSection]> sections;
+
+    in-out property <string> dns-title;
+    in-out property <bool> dns-busy;
+    in-out property <string> dns-error;
+    in-out property <[CloudRow]> dns-rows;
+
+    callback load();
+    callback reload();
+    callback account-changed();
+    callback save-token();
+    callback forget-token();
+    callback open-token-page();
+    callback open-zone(string, string);
+}

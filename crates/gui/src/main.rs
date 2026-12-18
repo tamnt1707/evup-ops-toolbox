@@ -2,6 +2,7 @@ use ops_app::{AppState, Controller, Paths};
 use ops_aws::{LoginStatus, ProfileKind};
 use slint::{ComponentHandle, ModelRc, SharedString, VecModel};
 
+mod cloud;
 mod profiles;
 mod tunnels;
 use std::time::Duration;
@@ -134,6 +135,7 @@ fn main() -> Result<(), slint::PlatformError> {
 
 
     profiles::wire(&ui, &ctl);
+    cloud::wire(&ui);
     tunnels::wire(&ui, &ctl);
 
     // Nạp lần đầu + tick 60s (chỉ check profile đang chọn nếu auto-check được).

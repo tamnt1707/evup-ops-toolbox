@@ -1,4 +1,5 @@
 //! Logic ứng dụng, không phụ thuộc UI: state, file env, controller.
+pub mod cloud;
 pub mod controller;
 pub mod discover;
 pub mod envfile;

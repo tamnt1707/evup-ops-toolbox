@@ -1,0 +1,105 @@
+//! Trang Cloudflare: token trong Keychain + các lần đọc API. Mọi hàm đều chặn, gọi từ thread nền.
+use ops_cloudflare::{valid_token, Account, Client, Keychain, Kind, Row, Section, TokenStore, API_BASE};
+use std::sync::Arc;
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Overview {
+    pub accounts: Vec<Account>,
+    pub account_id: String,
+    pub sections: Vec<Section>,
+}
+
+#[derive(Clone)]
+pub struct Cloud {
+    store: Arc<dyn TokenStore>,
+    base: String,
+}
+
+impl Default for Cloud {
+    fn default() -> Self {
+        Cloud { store: Arc::new(Keychain), base: API_BASE.into() }
+    }
+}
+
+impl Cloud {
+    pub fn with_parts(store: Arc<dyn TokenStore>, base: &str) -> Cloud {
+        Cloud { store, base: base.into() }
+    }
+
+    fn client(&self) -> Result<Option<Client>, String> {
+        Ok(self.store.load()?.map(|t| Client::with_base(&self.base, &t)))
+    }
+
+    /// Thử token trước; chỉ lưu khi Cloudflare chấp nhận và thấy ít nhất một account.
+    pub fn save_token(&self, token: &str) -> Result<(), String> {
+        let token = token.trim();
+        if !valid_token(token) {
+            return Err("Token không đúng dạng (hãy dán nguyên chuỗi API token)".into());
+        }
+        if Client::with_base(&self.base, token).accounts()?.is_empty() {
+            return Err("Token không thấy account nào. Thêm quyền Account → Account Settings → Read".into());
+        }
+        self.store.save(token)
+    }
+
+    pub fn forget_token(&self) -> Result<(), String> {
+        self.store.delete()
+    }
+
+    /// `None` = chưa có token. `account` rỗng hoặc không còn thì lấy account đầu tiên.
+    pub fn overview(&self, account: &str) -> Result<Option<Overview>, String> {
+        let Some(client) = self.client()? else { return Ok(None) };
+        let accounts = client.accounts()?;
+        let id = accounts
+            .iter()
+            .find(|a| a.id == account)
+            .or_else(|| accounts.first())
+            .map(|a| a.id.clone())
+            .ok_or("Token không thấy account nào")?;
+        let sections = std::thread::scope(|s| {
+            let jobs: Vec<_> = Kind::ALL.iter().map(|&k| (k, s.spawn({ let (c, id) = (&client, &id); move || c.section(id, k) }))).collect();
+            jobs.into_iter()
+                .map(|(kind, j)| j.join().unwrap_or(Section { kind, rows: Err("lỗi nội bộ".into()) }))
+                .collect()
+        });
+        Ok(Some(Overview { accounts, account_id: id, sections }))
+    }
+
+    pub fn dns(&self, zone: &str) -> Result<Vec<Row>, String> {
+        self.client()?.ok_or("Chưa có token")?.dns_records(zone)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::sync::Mutex;
+
+    #[derive(Default)]
+    struct Mem(Mutex<Option<String>>);
+    impl TokenStore for Mem {
+        fn load(&self) -> Result<Option<String>, String> {
+            Ok(self.0.lock().unwrap().clone())
+        }
+        fn save(&self, t: &str) -> Result<(), String> {
+            *self.0.lock().unwrap() = Some(t.into());
+            Ok(())
+        }
+        fn delete(&self) -> Result<(), String> {
+            *self.0.lock().unwrap() = None;
+            Ok(())
+        }
+    }
+
+    #[test]
+    fn without_token_nothing_is_called_and_bad_tokens_are_not_saved() {
+        let mem = Arc::new(Mem::default());
+        // Cổng 1 không có gì nghe: nếu có gọi mạng thì sẽ ra lỗi thay vì None.
+        let c = Cloud::with_parts(mem.clone(), "http://127.0.0.1:1");
+        assert_eq!(c.overview("").unwrap(), None);
+        assert!(c.dns("z").unwrap_err().contains("Chưa có token"));
+        assert!(c.save_token("short").unwrap_err().contains("dạng"));
+        assert!(c.save_token(&"a".repeat(40)).unwrap_err().contains("không gọi được"));
+        assert_eq!(mem.load().unwrap(), None, "token chưa được xác nhận thì không lưu");
+    }
+}

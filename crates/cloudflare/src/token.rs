@@ -1,0 +1,39 @@
+//! API token lưu trong Keychain của macOS; không ghi ra file.
+use security_framework::passwords::{delete_generic_password, get_generic_password, set_generic_password};
+
+const SERVICE: &str = "app.opstoolbox.cloudflare";
+const ACCOUNT: &str = "api-token";
+const NOT_FOUND: i32 = -25300;
+
+pub trait TokenStore: Send + Sync {
+    fn load(&self) -> Result<Option<String>, String>;
+    fn save(&self, token: &str) -> Result<(), String>;
+    fn delete(&self) -> Result<(), String>;
+}
+
+pub struct Keychain;
+
+impl TokenStore for Keychain {
+    fn load(&self) -> Result<Option<String>, String> {
+        match get_generic_password(SERVICE, ACCOUNT) {
+            Ok(v) => Ok(Some(String::from_utf8_lossy(&v).into_owned())),
+            Err(e) if e.code() == NOT_FOUND => Ok(None),
+            Err(e) => Err(format!("không đọc được Keychain: {e}")),
+        }
+    }
+    fn save(&self, token: &str) -> Result<(), String> {
+        set_generic_password(SERVICE, ACCOUNT, token.as_bytes()).map_err(|e| format!("không lưu được vào Keychain: {e}"))
+    }
+    fn delete(&self) -> Result<(), String> {
+        match delete_generic_password(SERVICE, ACCOUNT) {
+            Ok(()) => Ok(()),
+            Err(e) if e.code() == NOT_FOUND => Ok(()),
+            Err(e) => Err(format!("không xoá được khỏi Keychain: {e}")),
+        }
+    }
+}
+
+/// Token Cloudflare chỉ gồm chữ, số, '_' và '-'.
+pub fn valid_token(token: &str) -> bool {
+    (20..=200).contains(&token.len()) && token.chars().all(|c| c.is_ascii_alphanumeric() || c == '_' || c == '-')
+}

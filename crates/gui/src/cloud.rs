@@ -1,0 +1,136 @@
+//! Trang Cloudflare: nối `CloudForm` (Slint global) với `ops_app::cloud`. Gọi mạng trên thread nền.
+use crate::{AppWindow, CloudForm, CloudRow, CloudSection};
+use ops_app::cloud::{Cloud, Overview};
+use ops_cloudflare::{Kind, Row};
+use slint::{ComponentHandle, ModelRc, SharedString, VecModel};
+use std::cell::RefCell;
+use std::sync::atomic::{AtomicU64, Ordering};
+
+/// Số thứ tự lần tải gần nhất; kết quả cũ hơn bị bỏ.
+static LOAD_GEN: AtomicU64 = AtomicU64::new(0);
+static DNS_GEN: AtomicU64 = AtomicU64::new(0);
+
+thread_local! {
+    static ACCOUNT_IDS: RefCell<Vec<String>> = const { RefCell::new(Vec::new()) };
+}
+
+fn rows(v: Vec<Row>) -> ModelRc<CloudRow> {
+    let v: Vec<CloudRow> = v.into_iter().map(|r| CloudRow { id: r.id.into(), title: r.title.into(), detail: r.detail.into() }).collect();
+    ModelRc::new(VecModel::from(v))
+}
+
+fn show(ui: &AppWindow, o: Option<Overview>) {
+    let g = ui.global::<CloudForm>();
+    let Some(o) = o else {
+        g.set_connected(false);
+        g.set_sections(ModelRc::new(VecModel::from(Vec::<CloudSection>::new())));
+        return;
+    };
+    let names: Vec<SharedString> = o.accounts.iter().map(|a| a.name.as_str().into()).collect();
+    let index = o.accounts.iter().position(|a| a.id == o.account_id).unwrap_or(0);
+    ACCOUNT_IDS.with(|ids| *ids.borrow_mut() = o.accounts.iter().map(|a| a.id.clone()).collect());
+    g.set_accounts(ModelRc::new(VecModel::from(names)));
+    g.set_account_index(index as i32);
+    let sections: Vec<CloudSection> = o
+        .sections
+        .into_iter()
+        .map(|s| {
+            let zones = s.kind == Kind::Zones;
+            let (title, error, list) = match s.rows {
+                Ok(list) => (format!("{}  ·  {}", s.kind.title(), list.len()), String::new(), list),
+                Err(e) => (s.kind.title().to_string(), e, Vec::new()),
+            };
+            CloudSection { title: title.into(), error: error.into(), zones, rows: rows(list) }
+        })
+        .collect();
+    g.set_sections(ModelRc::new(VecModel::from(sections)));
+    g.set_connected(true);
+}
+
+/// Chạy `job` (nếu có) rồi tải lại toàn bộ trang cho account đang chọn.
+fn refresh(ui: &AppWindow, cloud: &Cloud, job: impl FnOnce(&Cloud) -> Result<(), String> + Send + 'static) {
+    let g = ui.global::<CloudForm>();
+    g.set_busy(true);
+    g.set_error("".into());
+    let account = ACCOUNT_IDS.with(|ids| ids.borrow().get(g.get_account_index().max(0) as usize).cloned()).unwrap_or_default();
+    let gen = LOAD_GEN.fetch_add(1, Ordering::SeqCst) + 1;
+    let (weak, cloud) = (ui.as_weak(), cloud.clone());
+    std::thread::spawn(move || {
+        let out = job(&cloud).and_then(|()| cloud.overview(&account));
+        let _ = weak.upgrade_in_event_loop(move |ui| {
+            if LOAD_GEN.load(Ordering::SeqCst) != gen {
+                return;
+            }
+            let g = ui.global::<CloudForm>();
+            g.set_busy(false);
+            match out {
+                Ok(o) => show(&ui, o),
+                Err(e) => g.set_error(e.into()),
+            }
+        });
+    });
+}
+
+pub fn wire(ui: &AppWindow) {
+    let cloud = Cloud::default();
+    let g = ui.global::<CloudForm>();
+    macro_rules! on {
+        ($setter:ident, |$ui:ident, $c:ident| $body:expr) => {{
+            let (c, w) = (cloud.clone(), ui.as_weak());
+            g.$setter(move || {
+                if let Some($ui) = w.upgrade() {
+                    let $c = &c;
+                    $body;
+                }
+            });
+        }};
+    }
+    // Mở trang: chỉ tải khi chưa có dữ liệu (Keychain và API chỉ được đọc khi người dùng vào trang này).
+    on!(on_load, |ui, c| {
+        let g = ui.global::<CloudForm>();
+        if !g.get_connected() && !g.get_busy() {
+            refresh(&ui, c, |_| Ok(()));
+        }
+    });
+    on!(on_reload, |ui, c| refresh(&ui, c, |_| Ok(())));
+    on!(on_account_changed, |ui, c| refresh(&ui, c, |_| Ok(())));
+    on!(on_save_token, |ui, c| {
+        let g = ui.global::<CloudForm>();
+        let token = g.get_token().to_string();
+        g.set_token("".into()); // không giữ token trong UI
+        refresh(&ui, c, move |c| c.save_token(&token));
+    });
+    on!(on_forget_token, |ui, c| {
+        ui.global::<CloudForm>().set_connected(false);
+        ACCOUNT_IDS.with(|ids| ids.borrow_mut().clear());
+        refresh(&ui, c, |c| c.forget_token());
+    });
+    g.on_open_token_page(|| {
+        let _ = std::process::Command::new("open").arg("https://dash.cloudflare.com/profile/api-tokens").spawn();
+    });
+    let (c, w) = (cloud.clone(), ui.as_weak());
+    g.on_open_zone(move |id, name| {
+        let Some(ui) = w.upgrade() else { return };
+        let g = ui.global::<CloudForm>();
+        g.set_dns_title(name);
+        g.set_dns_error("".into());
+        g.set_dns_rows(rows(Vec::new()));
+        g.set_dns_busy(true);
+        let gen = DNS_GEN.fetch_add(1, Ordering::SeqCst) + 1;
+        let (c, w, id) = (c.clone(), ui.as_weak(), id.to_string());
+        std::thread::spawn(move || {
+            let out = c.dns(&id);
+            let _ = w.upgrade_in_event_loop(move |ui| {
+                if DNS_GEN.load(Ordering::SeqCst) != gen {
+                    return;
+                }
+                let g = ui.global::<CloudForm>();
+                g.set_dns_busy(false);
+                match out {
+                    Ok(list) => g.set_dns_rows(rows(list)),
+                    Err(e) => g.set_dns_error(e.into()),
+                }
+            });
+        });
+    });
+}

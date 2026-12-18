@@ -38,7 +38,7 @@ export component Sidebar inherits Rectangle {
             padding-bottom: 14px;
             Rectangle {
                 width: 24px; height: 24px; border-radius: 7px; background: Theme.accent;
-                Text { text: "E"; color: #ffffff; font-weight: 800; font-size: 14px; horizontal-alignment: center; vertical-alignment: center; }
+                Text { text: ">_"; color: #ffffff; font-weight: 800; font-size: 11px; horizontal-alignment: center; vertical-alignment: center; }
             }
             Text { text: "Ops Toolbox"; font-weight: 700; font-size: 13px; vertical-alignment: center; color: Theme.text; }
         }
@@ -47,5 +47,6 @@ export component Sidebar inherits Rectangle {
         Item { label: "AWS"; active: root.page == 0; clicked => { root.page = 0; } }
         Item { label: "Kubernetes"; active: root.page == 1; clicked => { root.page = 1; } }
         Item { label: "Tunnel"; active: root.page == 2; clicked => { root.page = 2; } }
+        Item { label: "Cloudflare"; active: root.page == 3; clicked => { root.page = 3; } }
     }
 }

@@ -1,6 +1,7 @@
 [workspace]
 resolver = "2"
-members = ["crates/core", "crates/aws", "crates/k8s", "crates/tunnel", "crates/app", "crates/gui", "xtask"]
+members = ["crates/core", "crates/aws",
+    "crates/cloudflare", "crates/k8s", "crates/tunnel", "crates/app", "crates/gui", "xtask"]
 
 [workspace.package]
 edition = "2021"

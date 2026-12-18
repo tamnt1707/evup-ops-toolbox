@@ -1,12 +1,14 @@
 import { Theme, ProfileRow, ContextRow, TunnelRow } from "theme.slint";
 import { TunnelForm } from "tunnel_form.slint";
 import { ProfileForm } from "profile_form.slint";
+import { CloudForm, CloudRow, CloudSection } from "cloud_form.slint";
+import { CloudScreen } from "cloud_screen.slint";
 import { Sidebar } from "sidebar.slint";
 import { AwsScreen } from "aws_screen.slint";
 import { K8sScreen } from "k8s_screen.slint";
 import { TunnelScreen } from "tunnel_screen.slint";
 
-export { ProfileRow, ContextRow, TunnelRow, TunnelForm, ProfileForm }
+export { ProfileRow, ContextRow, TunnelRow, TunnelForm, ProfileForm, CloudForm, CloudRow, CloudSection }
 
 export component AppWindow inherits Window {
     title: "Ops Toolbox";
@@ -35,7 +37,10 @@ export component AppWindow inherits Window {
     callback set-default(string);
     callback refresh();
 
-    changed page => { root.refresh(); }
+    changed page => {
+        root.refresh();
+        if root.page == 3 { CloudForm.load(); }
+    }
 
     HorizontalLayout {
         Sidebar { page <=> root.page; }
@@ -65,6 +70,7 @@ export component AppWindow inherits Window {
                     refresh => { root.refresh(); }
                 }
                 if root.page == 2: TunnelScreen { refresh => { root.refresh(); } }
+                if root.page == 3: CloudScreen { }
                 if root.page == 1: K8sScreen {
                     contexts: root.contexts;
                     set-default(n) => { root.set-default(n); }
