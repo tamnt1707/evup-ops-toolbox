@@ -1,4 +1,4 @@
-//! Kiểu dùng chung: lỗi, chạy lệnh ngoài có timeout, ghi file atomic.
+//! Shared types: errors, external commands with timeouts, atomic file writes.
 use std::path::Path;
 use std::time::Duration;
 
@@ -28,7 +28,7 @@ impl From<std::io::Error> for Error {
 }
 pub type Result<T> = std::result::Result<T, Error>;
 
-/// Tìm chương trình ở các thư mục cho trước rồi tới PATH; không thấy thì trả lại tên trần.
+/// Look for a program in the given directories, then in PATH; return the bare name if not found.
 pub fn resolve_bin_in(name: &str, dirs: &[&str], path_env: Option<&str>) -> String {
     let extra = path_env.unwrap_or("").split(':').filter(|d| !d.is_empty());
     for d in dirs.iter().copied().chain(extra) {
@@ -46,8 +46,8 @@ pub struct CmdOutput {
     pub stderr: String,
 }
 
-/// PATH cho các lệnh con. App mở từ Finder không có /opt/homebrew/bin, trong khi kubectl gọi `aws`
-/// (exec plugin của EKS) và aws gọi session-manager-plugin qua PATH.
+/// PATH for child processes. Apps launched from Finder lack /opt/homebrew/bin, while kubectl runs `aws`
+/// (EKS exec plugin) and aws runs session-manager-plugin through PATH.
 pub fn tool_path() -> String {
     let rest = std::env::var("PATH").unwrap_or_else(|_| "/usr/bin:/bin".into());
     format!("/opt/homebrew/bin:/usr/local/bin:/usr/local/aws-cli:/usr/local/sessionmanagerplugin/bin:{rest}")
@@ -100,8 +100,8 @@ pub fn run_cmd(program: &str, args: &[&str], timeout: Duration) -> Result<CmdOut
     })
 }
 
-/// Ghi file tạm cùng thư mục rồi rename; tạo thư mục cha nếu thiếu.
-/// Đi theo symlink (ghi vào file thật) và giữ nguyên quyền của file cũ (mặc định 0600).
+/// Write a temp file in the same directory and rename it; create parent directories if needed.
+/// Follows symlinks (writes the real file) and keeps the old file mode (default 0600).
 pub fn atomic_write(path: &Path, contents: &str) -> Result<()> {
     use std::io::Write;
     use std::os::unix::fs::{OpenOptionsExt, PermissionsExt};
@@ -127,7 +127,7 @@ pub fn atomic_write(path: &Path, contents: &str) -> Result<()> {
         let mut f = std::fs::OpenOptions::new().write(true).create_new(true).mode(mode).open(&tmp)?;
         f.write_all(contents.as_bytes())?;
         f.sync_all()?;
-        // umask có thể đã bớt quyền lúc tạo; đặt lại đúng mode gốc.
+        // umask may have removed bits at creation; restore the original mode.
         std::fs::set_permissions(&tmp, std::fs::Permissions::from_mode(mode))?;
         std::fs::rename(&tmp, &target)
     })();

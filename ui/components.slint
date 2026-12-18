@@ -1,6 +1,6 @@
 import { Theme } from "theme.slint";
 
-// kind: 0 phụ (viền), 1 chính (nền accent), 2 nguy hiểm (nền đỏ), 3 chữ mờ, hover mới đỏ
+// kind: 0 secondary (outline), 1 primary (accent), 2 danger (red), 3 muted text, red on hover
 export component Btn inherits Rectangle {
     in property <string> text;
     in property <int> kind: 0;
@@ -37,7 +37,7 @@ export component Btn inherits Rectangle {
     }
 }
 
-// Nút vuông chỉ có ký hiệu, dùng cho thao tác phụ.
+// Square symbol-only button for secondary actions.
 export component IconBtn inherits Rectangle {
     in property <string> glyph;
     callback clicked;

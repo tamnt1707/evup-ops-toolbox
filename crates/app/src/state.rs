@@ -24,7 +24,7 @@ impl Paths {
     }
 }
 
-/// KUBECONFIG của process; nếu không có (mở từ Finder) thì hỏi login shell của người dùng.
+/// The process KUBECONFIG; if absent (launched from Finder), ask the user's login shell.
 fn kubeconfig_env() -> Option<String> {
     if let Some(v) = std::env::var("KUBECONFIG").ok().filter(|v| !v.is_empty()) {
         return Some(v);
@@ -39,7 +39,7 @@ fn kubeconfig_env() -> Option<String> {
     parse_marked(&out.stdout)
 }
 
-/// Lấy giá trị giữa hai marker, bỏ qua mọi thứ shell rc in ra.
+/// Take the value between the two markers, ignoring anything the shell rc files print.
 pub fn parse_marked(out: &str) -> Option<String> {
     let start = out.find("__OPS_KC__")? + "__OPS_KC__".len();
     let end = out[start..].find("__OPS_END__")? + start;
@@ -47,8 +47,8 @@ pub fn parse_marked(out: &str) -> Option<String> {
     (!v.is_empty()).then(|| v.to_string())
 }
 
-/// Giống kubectl khi ghi: nếu KUBECONFIG liệt kê nhiều file, dùng file đã có `current-context`,
-/// không có thì file đầu tiên; rỗng/không đặt thì `~/.kube/config`.
+/// Mirrors how kubectl writes: with several files in KUBECONFIG, use the one that already has `current-context`,
+/// otherwise the first; empty or unset means `~/.kube/config`.
 pub fn pick_kubeconfig(env: Option<&str>, home: &std::path::Path) -> PathBuf {
     let paths: Vec<PathBuf> = env
         .unwrap_or("")
@@ -67,7 +67,7 @@ pub fn pick_kubeconfig(env: Option<&str>, home: &std::path::Path) -> PathBuf {
 
 #[derive(Debug, Clone, Default)]
 pub struct AppState {
-    /// Tăng dần mỗi lần state đổi, để UI bỏ qua snapshot cũ đến muộn.
+    /// Incremented on every state change so the UI can drop late, stale snapshots.
     pub version: u64,
     pub profiles: Vec<(Profile, LoginStatus)>,
     pub selected: Option<String>,

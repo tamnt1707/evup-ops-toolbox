@@ -1,4 +1,4 @@
-//! `cargo xtask bundle` — build release và đóng gói "Ops Toolbox.app" (không ký).
+//! `cargo xtask bundle` — release build packaged into "Ops Toolbox.app" (unsigned).
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
@@ -6,7 +6,7 @@ fn workspace_root() -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR")).parent().unwrap().to_path_buf()
 }
 
-/// Tạo `<out>/Ops Toolbox.app/Contents/{Info.plist,MacOS/ops-toolbox}`.
+/// Create `<out>/Ops Toolbox.app/Contents/{Info.plist,MacOS/ops-toolbox}`.
 fn bundle(release_bin: &Path, plist: &Path, icon: &Path, out: &Path) -> std::io::Result<PathBuf> {
     use std::os::unix::fs::PermissionsExt;
     let app = out.join("Ops Toolbox.app");

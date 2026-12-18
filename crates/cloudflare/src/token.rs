@@ -1,4 +1,4 @@
-//! API token lưu trong Keychain của macOS; không ghi ra file.
+//! API token stored in the macOS Keychain; never written to a file.
 use security_framework::passwords::{delete_generic_password, get_generic_password, set_generic_password};
 
 const SERVICE: &str = "app.opstoolbox.cloudflare";
@@ -33,7 +33,7 @@ impl TokenStore for Keychain {
     }
 }
 
-/// Token Cloudflare chỉ gồm chữ, số, '_' và '-'.
+/// Cloudflare tokens contain only letters, digits, '_' and '-'.
 pub fn valid_token(token: &str) -> bool {
     (20..=200).contains(&token.len()) && token.chars().all(|c| c.is_ascii_alphanumeric() || c == '_' || c == '-')
 }

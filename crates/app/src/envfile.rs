@@ -1,7 +1,7 @@
 use ops_core::{atomic_write, Result};
 use std::path::Path;
 
-/// Quote kiểu sh: 'a'\''b'.
+/// sh-style quoting: 'a'\''b'.
 fn sh_quote(s: &str) -> String {
     format!("'{}'", s.replace('\'', "'\\''"))
 }
@@ -14,7 +14,7 @@ pub fn write_env(path: &Path, profile: &str) -> Result<()> {
     atomic_write(path, &render_env(profile))
 }
 
-/// Đọc lại profile đã chọn từ file env (None nếu thiếu/không đọc được).
+/// Read the selected profile back from the env file (None if missing or unreadable).
 pub fn read_env(path: &Path) -> Option<String> {
     let text = std::fs::read_to_string(path).ok()?;
     let line = text.lines().find(|l| l.starts_with("export AWS_PROFILE="))?;
@@ -23,7 +23,7 @@ pub fn read_env(path: &Path) -> Option<String> {
     Some(inner.replace("'\\''", "'"))
 }
 
-/// Xoá file env (khi profile đang chọn bị xoá). Không có file thì coi như xong.
+/// Delete the env file (when the selected profile is removed). A missing file is fine.
 pub fn clear_env(path: &Path) -> Result<()> {
     match std::fs::remove_file(path) {
         Ok(()) => Ok(()),

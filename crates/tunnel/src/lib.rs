@@ -1,4 +1,4 @@
-//! Tunnel: quản lý các tiến trình `kubectl port-forward` do người dùng cấu hình.
+//! Tunnels: manage the user's `kubectl port-forward` and AWS SSM port-forwarding processes.
 mod manager;
 mod spec;
 

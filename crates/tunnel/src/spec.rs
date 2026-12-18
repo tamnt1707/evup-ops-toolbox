@@ -17,11 +17,11 @@ impl Kind {
     }
 }
 
-/// Đích của tunnel: kubectl port-forward hoặc AWS SSM tới một host qua bastion.
+/// Tunnel target: kubectl port-forward, or AWS SSM to a host through a bastion.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub enum Target {
     Kube {
-        /// None = context mặc định hiện tại của kubectl.
+        /// None = kubectl's current context.
         context: Option<String>,
         namespace: String,
         kind: Kind,
@@ -30,12 +30,12 @@ pub enum Target {
     Ssm {
         profile: String,
         region: String,
-        /// EC2 instance làm bastion (vd i-0abc...).
+        /// EC2 instance used as the bastion (e.g. i-0abc...).
         instance_id: String,
-        /// Tên hiển thị của instance (chỉ để nhìn).
+        /// Instance display name (cosmetic).
         #[serde(default)]
         instance_name: String,
-        /// Host đích nhìn từ bastion (vd endpoint RDS).
+        /// Target host as seen from the bastion (e.g. an RDS endpoint).
         host: String,
     },
 }
@@ -65,7 +65,7 @@ pub fn new_id() -> String {
     format!("t{nanos:x}{:x}", N.fetch_add(1, Ordering::Relaxed))
 }
 
-/// Đọc cổng người dùng gõ vào; báo lỗi dễ hiểu.
+/// Parse a port typed by the user, with a readable error.
 pub fn parse_port(s: &str, field: &str) -> std::result::Result<u16, String> {
     let t = s.trim();
     match t.parse::<u32>() {
@@ -97,7 +97,7 @@ fn instance_ok(s: &str) -> bool {
     rest.is_some_and(|r| !r.is_empty() && r.chars().all(|c| c.is_ascii_hexdigit()))
 }
 
-/// Kiểm tra một tunnel so với các tunnel khác (đã loại chính nó).
+/// Validate a tunnel against the other tunnels (itself excluded).
 pub fn validate(spec: &TunnelSpec, others: &[TunnelSpec]) -> std::result::Result<(), String> {
     if spec.name.trim().is_empty() {
         return Err("Tên không được để trống".into());
@@ -148,7 +148,7 @@ pub fn validate(spec: &TunnelSpec, others: &[TunnelSpec]) -> std::result::Result
     Ok(())
 }
 
-/// Chương trình cần chạy và tham số. Kube chỉ nghe trên 127.0.0.1.
+/// Program to run and its arguments. Kube tunnels listen on 127.0.0.1 only.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Program {
     Kubectl,
@@ -189,19 +189,19 @@ pub fn build_command(spec: &TunnelSpec) -> (Program, Vec<String>) {
     }
 }
 
-/// Khoá chung cho "tạo socket" và "spawn tiến trình con".
+/// Shared lock for "create socket" and "spawn child process".
 ///
-/// Trên macOS, std đặt cờ close-on-exec cho socket *sau* khi tạo nó. Nếu thread khác spawn đúng lúc đó,
-/// tiến trình con thừa kế socket và giữ cổng bận. Mọi chỗ bind thăm dò và mọi lần spawn đều lấy khoá này.
+/// On macOS std sets close-on-exec *after* creating a socket. If another thread spawns at that moment,
+/// the child inherits the socket and keeps the port busy. Every probe bind and every spawn takes this lock.
 pub static SPAWN_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
 
-/// Bind một cổng local, an toàn trước race spawn ở trên.
+/// Bind a local port, safe from the spawn race above.
 pub fn bind_local(port: u16) -> std::io::Result<std::net::TcpListener> {
     let _g = SPAWN_LOCK.lock().unwrap_or_else(|e| e.into_inner());
     std::net::TcpListener::bind(("127.0.0.1", port))
 }
 
-/// Cổng local có đang bị chiếm không.
+/// Whether a local port is taken.
 pub fn port_in_use(port: u16) -> bool {
     bind_local(port).is_err()
 }
@@ -220,7 +220,7 @@ pub fn load_specs(path: &Path) -> Result<Vec<TunnelSpec>> {
     }
 }
 
-/// Bản đầu lưu phẳng (context/namespace/kind/resource nằm cạnh tên); gom vào `target: {Kube: ...}`.
+/// The first version stored flat fields (context/namespace/kind/resource); move them into `target: {Kube: ...}`.
 fn migrate_legacy(v: &mut serde_json::Value) {
     let Some(items) = v.as_array_mut() else { return };
     for item in items {
@@ -247,8 +247,8 @@ pub fn save_specs(path: &Path, specs: &[TunnelSpec]) -> Result<()> {
 pub mod tests {
     use super::*;
 
-    /// Cổng trống, không bao giờ cấp lại trong cùng tiến trình test (các test chạy song song).
-    /// Đếm tăng dần từ một mốc theo pid và chỉ thăm dò đúng cổng ứng viên, nên không đụng cổng đã cấp.
+    /// A free port that is never handed out twice within one test process (tests run in parallel).
+    /// Counts up from a pid-based start and probes only the candidate, so issued ports are never touched.
     pub fn unique_port() -> u16 {
         use std::sync::atomic::{AtomicU16, Ordering};
         static NEXT: AtomicU16 = AtomicU16::new(0);
@@ -412,7 +412,7 @@ pub mod tests {
         let l = bind_local(port).unwrap();
         assert!(port_in_use(port));
         drop(l);
-        // Test song song có thể thăm dò cổng này trong tích tắc; thử lại vài lần.
+        // Parallel tests may probe this port for an instant; retry a few times.
         let freed = (0..50).any(|_| {
             let free = !port_in_use(port);
             if !free {

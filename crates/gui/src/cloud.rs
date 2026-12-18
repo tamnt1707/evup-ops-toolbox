@@ -1,4 +1,4 @@
-//! Trang Cloudflare: nối `CloudForm` (Slint global) với `ops_app::cloud`. Gọi mạng trên thread nền.
+//! Cloudflare page: connects `CloudForm` (Slint global) to `ops_app::cloud`. Network calls run on background threads.
 use crate::{AppWindow, CloudForm, CloudRow, CloudSection};
 use ops_app::cloud::{Cloud, Overview};
 use ops_cloudflare::{Kind, Row};
@@ -6,7 +6,7 @@ use slint::{ComponentHandle, ModelRc, SharedString, VecModel};
 use std::cell::RefCell;
 use std::sync::atomic::{AtomicU64, Ordering};
 
-/// Số thứ tự lần tải gần nhất; kết quả cũ hơn bị bỏ.
+/// Sequence number of the latest load; older results are dropped.
 static LOAD_GEN: AtomicU64 = AtomicU64::new(0);
 static DNS_GEN: AtomicU64 = AtomicU64::new(0);
 
@@ -47,7 +47,7 @@ fn show(ui: &AppWindow, o: Option<Overview>) {
     g.set_connected(true);
 }
 
-/// Chạy `job` (nếu có) rồi tải lại toàn bộ trang cho account đang chọn.
+/// Run `job` and then reload the whole page for the selected account.
 fn refresh(ui: &AppWindow, cloud: &Cloud, job: impl FnOnce(&Cloud) -> Result<(), String> + Send + 'static) {
     let g = ui.global::<CloudForm>();
     g.set_busy(true);
@@ -85,7 +85,7 @@ pub fn wire(ui: &AppWindow) {
             });
         }};
     }
-    // Mở trang: chỉ tải khi chưa có dữ liệu (Keychain và API chỉ được đọc khi người dùng vào trang này).
+    // Opening the page: load only if empty (Keychain and API are read only when the user visits this page).
     on!(on_load, |ui, c| {
         let g = ui.global::<CloudForm>();
         if !g.get_connected() && !g.get_busy() {
@@ -97,7 +97,7 @@ pub fn wire(ui: &AppWindow) {
     on!(on_save_token, |ui, c| {
         let g = ui.global::<CloudForm>();
         let token = g.get_token().to_string();
-        g.set_token("".into()); // không giữ token trong UI
+        g.set_token("".into()); // do not keep the token in the UI
         refresh(&ui, c, move |c| c.save_token(&token));
     });
     on!(on_forget_token, |ui, c| {

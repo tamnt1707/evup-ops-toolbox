@@ -1,4 +1,4 @@
-//! Cloudflare chỉ đọc: liệt kê tài nguyên qua REST API. Crate này chỉ có yêu cầu GET.
+//! Read-only Cloudflare: list resources over the REST API. This crate only sends GET requests.
 mod client;
 mod token;
 

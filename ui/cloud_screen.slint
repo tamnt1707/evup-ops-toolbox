@@ -93,7 +93,7 @@ export component CloudScreen inherits Rectangle {
         }
     }
 
-    // ---- Bản ghi DNS của một domain ----
+    // ---- DNS records of one domain ----
     if CloudForm.dns-title != "": Rectangle {
         background: #000000a6;
         TouchArea { clicked => { CloudForm.dns-title = ""; } }

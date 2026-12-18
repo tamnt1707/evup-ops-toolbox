@@ -47,7 +47,7 @@ pub fn check_login_with(aws_bin: &str, profile: &Profile) -> LoginStatus {
     }
 }
 
-/// App mở từ Finder chỉ có PATH tối thiểu, nên tìm `aws` ở các chỗ cài phổ biến trước.
+/// Apps launched from Finder get a minimal PATH, so look for `aws` in common install locations first.
 pub fn resolve_aws_bin() -> String {
     resolve_bin_in(
         "aws",
@@ -75,7 +75,7 @@ pub fn login_command(profile: &Profile) -> Option<Vec<String>> {
     Some(v)
 }
 
-/// Chạy lệnh đăng nhập và đợi xong (aws CLI tự mở trình duyệt); tối đa 5 phút.
+/// Run the login command and wait (the aws CLI opens the browser itself); at most 5 minutes.
 pub fn run_login(profile: &Profile) -> Result<()> {
     run_login_with(&resolve_aws_bin(), profile)
 }

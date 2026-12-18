@@ -9,7 +9,7 @@ use std::time::Duration;
 
 slint::include_modules!();
 
-/// Version snapshot mới nhất đã hiển thị; snapshot cũ đến muộn bị bỏ.
+/// Latest snapshot version shown; late, older snapshots are dropped.
 static LAST_VERSION: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
 
 fn status_code(s: Option<&LoginStatus>) -> (i32, String) {
@@ -138,7 +138,7 @@ fn main() -> Result<(), slint::PlatformError> {
     cloud::wire(&ui);
     tunnels::wire(&ui, &ctl);
 
-    // Nạp lần đầu + tick 60s (chỉ check profile đang chọn nếu auto-check được).
+    // Initial load + 60s tick (only checks the selected profile if it is auto-checkable).
     {
         let c = ctl.clone();
         std::thread::spawn(move || c.refresh_all());
@@ -152,7 +152,7 @@ fn main() -> Result<(), slint::PlatformError> {
         });
     }
 
-    // Thay thế sự kiện focus (Slint không có): 5s đọc lại file cấu hình cục bộ, không gọi `aws`.
+    // Stands in for a focus event (Slint has none): re-read local config files every 5s, without calling `aws`.
     let watch = slint::Timer::default();
     {
         let c = ctl.clone();

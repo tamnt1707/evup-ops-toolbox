@@ -30,7 +30,7 @@ export global Theme {
 export struct ProfileRow {
     name: string,
     meta: string,
-    status: int, // 0 chưa rõ, 1 đã đăng nhập, 2 hết hạn, 3 lỗi
+    status: int, // 0 unknown, 1 logged in, 2 expired, 3 error
     detail: string,
     selected: bool,
     can-login: bool,
@@ -51,6 +51,6 @@ export struct TunnelRow {
     name: string,
     summary: string,
     ports: string,
-    status: int, // 0 đã dừng, 1 đang chạy, 2 lỗi, 3 đang kết nối
+    status: int, // 0 stopped, 1 running, 2 failed, 3 connecting
     detail: string,
 }

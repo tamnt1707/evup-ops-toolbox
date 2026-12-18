@@ -1,4 +1,4 @@
-//! Quét tài nguyên AWS (chỉ đọc) để chọn bastion và database cho tunnel SSM.
+//! Read-only AWS scans used to pick the bastion and database for SSM tunnels.
 use ops_core::{run_cmd, Error, Result};
 use std::time::Duration;
 
@@ -16,7 +16,7 @@ pub struct DbEndpoint {
     pub port: u16,
 }
 
-/// Bộ lọc người dùng gõ: có `=` thì là tag (key=value), còn lại là chuỗi con của tên/ID.
+/// User filter: with `=` it is a tag (key=value), otherwise a substring of the name or ID.
 pub fn parse_filter(filter: &str) -> (Option<(String, String)>, Option<String>) {
     let f = filter.trim();
     if f.is_empty() {
@@ -71,7 +71,7 @@ fn run_json(aws_bin: &str, args: &[&str]) -> Result<String> {
     }
 }
 
-/// EC2 đang chạy; `tag` là (key, value) lọc phía AWS.
+/// Running EC2 instances; `tag` is a (key, value) filter applied by AWS.
 pub fn list_instances_with(
     aws_bin: &str,
     profile: &str,
@@ -114,7 +114,7 @@ pub fn parse_db(json: &str) -> Result<Vec<DbEndpoint>> {
         .collect())
 }
 
-/// RDS instance + Aurora cluster. Lỗi quyền ở một loại thì bỏ qua nếu loại kia có kết quả.
+/// RDS instances + Aurora clusters. A permission error on one kind is ignored if the other returns results.
 pub fn list_databases_with(aws_bin: &str, profile: &str, region: &str) -> Result<Vec<DbEndpoint>> {
     if !arg_ok(profile) || !region_ok(region) {
         return Err(Error::Command("profile hoặc region không hợp lệ".into()));

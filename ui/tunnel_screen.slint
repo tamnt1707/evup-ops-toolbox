@@ -100,7 +100,7 @@ export component TunnelScreen inherits Rectangle {
         }
     }
 
-    // ---- Form thêm / sửa ----
+    // ---- Add / edit form ----
     if TunnelForm.open: Rectangle {
         background: #000000a6;
         TouchArea { }
@@ -151,7 +151,7 @@ export component TunnelScreen inherits Rectangle {
                         spacing: 10px;
                         Field {
                             label: "AWS profile";
-                            // Một profile thì không cần dropdown (popup một mục của Slint hiện thanh cuộn thừa).
+                            // No dropdown for a single profile (Slint's one-item popup shows a needless scrollbar).
                             if TunnelForm.profile-options.length <= 1: LineEdit { read-only: true; text: TunnelForm.profile-options.length == 1 ? TunnelForm.profile-options[0] : "Chưa có profile"; }
                             if TunnelForm.profile-options.length > 1: ComboBox { model: TunnelForm.profile-options; current-index <=> TunnelForm.profile-index; selected => { TunnelForm.profile-changed(); } }
                         }

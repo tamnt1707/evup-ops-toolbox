@@ -14,7 +14,7 @@ pub enum TunnelStatus {
     Failed(String),
 }
 
-/// Gọi mỗi khi trạng thái một tunnel đổi: (id, trạng thái mới).
+/// Called whenever a tunnel changes status: (id, new status).
 pub type Notify = Arc<dyn Fn(&str, &TunnelStatus) + Send + Sync>;
 
 struct Entry {
@@ -32,12 +32,12 @@ pub struct TunnelManager {
     gen: Arc<Mutex<u64>>,
 }
 
-/// Các chương trình ngoài cần dùng.
+/// External programs required.
 #[derive(Debug, Clone)]
 pub struct Bins {
     pub kubectl: String,
     pub aws: String,
-    /// Plugin mà `aws ssm start-session` cần.
+    /// Plugin required by `aws ssm start-session`.
     pub ssm_plugin: String,
 }
 
@@ -52,7 +52,7 @@ impl Bins {
     }
 }
 
-/// PATH cho tiến trình con: kubectl gọi plugin `aws eks get-token` nên cần thấy `aws`.
+/// PATH for child processes: kubectl runs `aws eks get-token`, so `aws` must be visible.
 fn child_path() -> String {
     ops_core::tool_path()
 }
@@ -91,7 +91,7 @@ impl TunnelManager {
         let child = Command::new(bin)
             .args(args)
             .env("PATH", child_path())
-            // Nhóm tiến trình riêng: `aws ssm` sinh tiến trình con giữ cổng, phải kill cả nhóm.
+            // Own process group: `aws ssm` spawns a child that holds the port, so the whole group must be killed.
             .process_group(0)
             .stdin(Stdio::null())
             .stdout(Stdio::piped())
@@ -164,7 +164,7 @@ impl TunnelManager {
             match exited {
                 Ok(None) => std::thread::sleep(Duration::from_millis(100)),
                 Ok(Some(code)) => {
-                    // Cho luồng stderr kịp đọc dòng lỗi cuối.
+                    // Give the stderr thread time to read the last error line.
                     std::thread::sleep(Duration::from_millis(150));
                     set(&|e| {
                         e.status = if e.stopping {
@@ -210,7 +210,7 @@ impl TunnelManager {
     }
 }
 
-/// SIGTERM cả nhóm tiến trình, rồi SIGKILL tiến trình chính để chắc chắn nó thoát.
+/// SIGTERM the whole process group, then SIGKILL the main process to make sure it exits.
 fn kill_group(child: &Arc<Mutex<Child>>) {
     let mut c = child.lock().unwrap();
     unsafe {
@@ -298,7 +298,7 @@ mod tests {
         let port = free_port();
         let args_file = d.path().join("args");
         let pid_file = d.path().join("childpid");
-        // `aws` giả: sinh một tiến trình con (như session-manager-plugin) rồi in dòng sẵn sàng.
+        // Fake `aws`: spawns a child (like session-manager-plugin) and then prints the ready line.
         let aws = script(
             d.path(),
             "aws",

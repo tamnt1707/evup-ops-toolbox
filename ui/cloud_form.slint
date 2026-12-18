@@ -11,7 +11,7 @@ export struct CloudSection {
     rows: [CloudRow],
 }
 
-// Trạng thái và hành động của trang Cloudflare; Rust đọc/ghi qua global này.
+// State and actions of the Cloudflare page; Rust reads and writes through this global.
 export global CloudForm {
     in-out property <bool> connected;
     in-out property <bool> busy;

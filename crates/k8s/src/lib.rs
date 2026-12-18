@@ -1,4 +1,4 @@
-//! Kubernetes: đọc kubeconfig, đặt current-context mà không đụng phần còn lại của file.
+//! Kubernetes: read kubeconfig and set current-context without touching the rest of the file.
 mod discover;
 pub use discover::*;
 
@@ -21,12 +21,12 @@ pub struct KubeConfig {
     pub current: Option<String>,
 }
 
-/// Thiên về an toàn: chứa "prod" ở đâu cũng coi là PROD (kể cả "product-dev").
+/// Errs on the safe side: "prod" anywhere counts as PROD (even "product-dev").
 pub fn is_prod_name(name: &str) -> bool {
     name.to_lowercase().contains("prod")
 }
 
-/// kubectl ghi `contexts: null` khi rỗng; `#[serde(default)]` không bắt được null tường minh.
+/// kubectl writes `contexts: null` when empty; `#[serde(default)]` does not catch an explicit null.
 fn null_vec<'de, D, T>(d: D) -> std::result::Result<Vec<T>, D::Error>
 where
     D: serde::Deserializer<'de>,
@@ -138,7 +138,7 @@ pub fn load_kubeconfig(path: &Path) -> Result<KubeConfig> {
     }
 }
 
-/// Chỉ thay/chèn dòng `current-context:` ở top-level; mọi byte khác giữ nguyên.
+/// Only replace/insert the top-level `current-context:` line; every other byte is kept.
 pub fn set_current_context(path: &Path, name: &str) -> Result<()> {
     let text = std::fs::read_to_string(path)?;
     let cfg = parse_kubeconfig(&text)?;
@@ -165,7 +165,7 @@ pub fn set_current_context(path: &Path, name: &str) -> Result<()> {
         out.push_str(&new_line);
         out.push('\n');
     }
-    // Chốt an toàn: kết quả phải parse được, đúng context và không mất/đổi danh sách context.
+    // Safety net: the result must parse, have the right context and keep the context list intact.
     let after = parse_kubeconfig(&out)
         .map_err(|e| Error::Parse(format!("không sửa an toàn được kubeconfig này (giữ nguyên file): {e}")))?;
     let names = |k: &KubeConfig| k.contexts.iter().map(|c| c.name.clone()).collect::<Vec<_>>();
@@ -175,7 +175,7 @@ pub fn set_current_context(path: &Path, name: &str) -> Result<()> {
     atomic_write(path, &out)
 }
 
-/// Chỉ để trần khi chắc chắn là chuỗi thuần trong YAML; còn lại luôn đặt trong nháy đơn.
+/// Leave unquoted only when certainly a plain YAML string; otherwise always single-quote.
 fn yaml_scalar(s: &str) -> String {
     let body_ok = |c: char| c.is_ascii_alphanumeric() || "._/-".contains(c);
     let mut parts = s.split(':');
@@ -268,7 +268,7 @@ users:
 
     #[test]
     fn prod_name_heuristic() {
-        assert!(is_prod_name("product-dev")); // thiên về an toàn
+        assert!(is_prod_name("product-dev")); // errs on the safe side
         assert!(is_prod_name("PROD"));
         assert!(!is_prod_name("orbstack"));
     }
@@ -346,7 +346,7 @@ users:
         for body in [json.to_string(), two_ctx("\"current-context\": a\n")] {
             std::fs::write(&p, &body).unwrap();
             let r = set_current_context(&p, "x");
-            // hoặc ghi đúng (đọc lại được current = x), hoặc từ chối và giữ nguyên file
+            // either write correctly (reads back current = x) or refuse and leave the file untouched
             match r {
                 Ok(()) => assert_eq!(load_kubeconfig(&p).unwrap().current.as_deref(), Some("x")),
                 Err(_) => assert_eq!(std::fs::read_to_string(&p).unwrap(), body),

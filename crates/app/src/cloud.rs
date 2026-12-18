@@ -1,4 +1,4 @@
-//! Trang Cloudflare: token trong Keychain + các lần đọc API. Mọi hàm đều chặn, gọi từ thread nền.
+//! Cloudflare page: token in the Keychain + API reads. Every function blocks; call from a background thread.
 use ops_cloudflare::{valid_token, Account, Client, Keychain, Kind, Row, Section, TokenStore, API_BASE};
 use std::sync::Arc;
 
@@ -30,7 +30,7 @@ impl Cloud {
         Ok(self.store.load()?.map(|t| Client::with_base(&self.base, &t)))
     }
 
-    /// Thử token trước; chỉ lưu khi Cloudflare chấp nhận và thấy ít nhất một account.
+    /// Verify the token first; store it only if Cloudflare accepts it and it can see at least one account.
     pub fn save_token(&self, token: &str) -> Result<(), String> {
         let token = token.trim();
         if !valid_token(token) {
@@ -46,7 +46,7 @@ impl Cloud {
         self.store.delete()
     }
 
-    /// `None` = chưa có token. `account` rỗng hoặc không còn thì lấy account đầu tiên.
+    /// `None` = no token yet. An empty or unknown `account` falls back to the first one.
     pub fn overview(&self, account: &str) -> Result<Option<Overview>, String> {
         let Some(client) = self.client()? else { return Ok(None) };
         let accounts = client.accounts()?;
@@ -94,7 +94,7 @@ mod tests {
     #[test]
     fn without_token_nothing_is_called_and_bad_tokens_are_not_saved() {
         let mem = Arc::new(Mem::default());
-        // Cổng 1 không có gì nghe: nếu có gọi mạng thì sẽ ra lỗi thay vì None.
+        // Nothing listens on port 1: a network call would surface as an error instead of None.
         let c = Cloud::with_parts(mem.clone(), "http://127.0.0.1:1");
         assert_eq!(c.overview("").unwrap(), None);
         assert!(c.dns("z").unwrap_err().contains("Chưa có token"));

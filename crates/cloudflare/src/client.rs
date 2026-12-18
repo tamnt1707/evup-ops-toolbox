@@ -17,7 +17,7 @@ pub struct Row {
     pub detail: String,
 }
 
-/// Một nhóm dịch vụ; lỗi của nhóm này (vd thiếu quyền) không làm hỏng nhóm khác.
+/// One group of services; an error here (e.g. missing permission) does not break the others.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Section {
     pub kind: Kind,
@@ -53,7 +53,7 @@ impl Kind {
         }
     }
 
-    /// Quyền "Read" mà token cần cho nhóm này.
+    /// The "Read" permission the token needs for this group.
     pub fn permission(self) -> &'static str {
         match self {
             Kind::Zones => "Zone → Zone → Read",
@@ -125,12 +125,12 @@ impl Client {
         Client::with_base(API_BASE, token)
     }
 
-    /// `base` khác chỉ dùng cho test.
+    /// A different `base` is only used by tests.
     pub fn with_base(base: &str, token: &str) -> Client {
         let agent = ureq::Agent::config_builder()
             .timeout_global(Some(Duration::from_secs(20)))
             .http_status_as_error(false)
-            // Không theo redirect để token không bị gửi đi nơi khác.
+            // Never follow redirects, so the token cannot be sent elsewhere.
             .max_redirects(0)
             .max_redirects_will_error(false)
             .build()
@@ -160,7 +160,7 @@ impl Client {
         Err((status, msg))
     }
 
-    /// Gộp mọi trang của một danh sách. `per_page = None` thì không phân trang theo tham số.
+    /// Merge all pages of a list. `per_page = None` means no paging parameters.
     fn list(&self, path: &str, per_page: Option<u32>) -> Result<Vec<Value>, (u16, String)> {
         let mut out = Vec::new();
         for page in 1..=MAX_PAGES {
@@ -172,7 +172,7 @@ impl Client {
             };
             let v = self.get(&url)?;
             let result = v.get("result").cloned().unwrap_or(Value::Null);
-            // R2 bọc danh sách trong `result.buckets`.
+            // R2 wraps its list in `result.buckets`.
             let items = result.as_array().or_else(|| result.get("buckets").and_then(Value::as_array));
             let items = items.cloned().unwrap_or_default();
             let got = items.len();
@@ -214,7 +214,7 @@ impl Client {
         Section { kind, rows }
     }
 
-    /// Bản ghi DNS của một zone.
+    /// DNS records of one zone.
     pub fn dns_records(&self, zone: &str) -> Result<Vec<Row>, String> {
         check_id(zone)?;
         let items = self.list(&format!("/zones/{zone}/dns_records"), Some(100)).map_err(|(status, m)| match status {
@@ -249,7 +249,7 @@ mod tests {
     use std::io::{BufRead, BufReader, Write};
     use std::sync::{Arc, Mutex};
 
-    /// Server HTTP giả trên 127.0.0.1; `route(path)` trả (status, body). Ghi lại dòng request và Authorization.
+    /// Fake HTTP server on 127.0.0.1; `route(path)` returns (status, body). Records request line and Authorization.
     fn server(route: fn(&str) -> (u16, String)) -> (String, Arc<Mutex<Vec<String>>>) {
         let l = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
         let base = format!("http://{}", l.local_addr().unwrap());

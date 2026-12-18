@@ -1,5 +1,5 @@
-//! Đổi tên và thêm profile trong ~/.aws/config và ~/.aws/credentials, có sao lưu `.ops-bak`.
-//! Lỗi trả về là chuỗi tiếng Việt để hiện thẳng cho người dùng; không bao giờ chứa secret.
+//! Rename and add profiles in ~/.aws/config and ~/.aws/credentials, with `.ops-bak` backups.
+//! Errors are Vietnamese strings shown directly to the user; they never contain secrets.
 use crate::profile::parse_profiles;
 use crate::remove::{backup_path, header_inner, is_config_header_for, read_opt};
 use ops_core::atomic_write;
@@ -9,11 +9,11 @@ use std::path::Path;
 pub struct RenameReport {
     pub config_changed: bool,
     pub credentials_changed: bool,
-    /// Profile khác có `source_profile` trỏ tới tên cũ và đã được sửa sang tên mới.
+    /// Other profiles whose `source_profile` pointed at the old name and were updated to the new one.
     pub updated_dependents: Vec<String>,
 }
 
-/// Tên profile hợp lệ: chữ, số, '.', '_', '-', không bắt đầu bằng '-' hoặc '.', và không phải "default".
+/// A valid profile name: letters, digits, '.', '_', '-', not starting with '-' or '.', and not "default".
 pub fn valid_profile_name(name: &str) -> Result<(), String> {
     if name.is_empty() || name.len() > 64 {
         return Err("Tên profile phải dài 1–64 ký tự".into());
@@ -37,7 +37,7 @@ fn eol(seg: &str) -> &str {
     }
 }
 
-/// Đổi header của section khớp `pred` thành `new_header`; trả về (văn bản mới, có đổi không).
+/// Replace the header of sections matching `pred` with `new_header`; returns (new text, changed).
 fn rename_header(text: &str, pred: impl Fn(&str) -> bool, new_header: &str) -> (String, bool) {
     let mut out = String::with_capacity(text.len() + 16);
     let mut changed = false;
@@ -54,7 +54,7 @@ fn rename_header(text: &str, pred: impl Fn(&str) -> bool, new_header: &str) -> (
     (out, changed)
 }
 
-/// Đổi `[profile old]` thành `[profile new]` và `source_profile = old` thành `= new` ở các profile khác.
+/// Rename `[profile old]` to `[profile new]` and `source_profile = old` to `= new` in other profiles.
 pub fn rename_in_config(text: &str, old: &str, new: &str) -> (String, bool) {
     let (renamed, header_changed) = rename_header(text, |h| is_config_header_for(h, old), &format!("[profile {new}]"));
     let mut out = String::with_capacity(renamed.len());
@@ -77,7 +77,7 @@ pub fn rename_in_credentials(text: &str, old: &str, new: &str) -> (String, bool)
     rename_header(text, |h| h == old, &format!("[{new}]"))
 }
 
-/// Ghi `cfg` và `cred` (nếu có) sau khi sao lưu bản gốc của cả hai. `None` = không đụng file đó.
+/// Write `cfg` and `cred` (when given) after backing up both originals. `None` = leave that file alone.
 fn write_both(
     config_path: &Path,
     credentials_path: &Path,
@@ -148,7 +148,7 @@ pub struct SsoSpec<'a> {
     pub sso_region: &'a str,
     pub account_id: &'a str,
     pub role_name: &'a str,
-    /// Region mặc định của profile (tuỳ chọn, rỗng = bỏ qua).
+    /// Default region of the profile (optional; empty = omit).
     pub region: &'a str,
 }
 
@@ -160,7 +160,7 @@ fn single_line_ok(s: &str) -> bool {
     !s.chars().any(char::is_control)
 }
 
-/// Thêm một section vào cuối văn bản, đảm bảo có dòng trống ngăn cách và kết thúc bằng '\n'.
+/// Append a section, keeping a blank line before it and a trailing '\n'.
 fn append_section(text: &str, block: &str) -> String {
     let mut out = text.to_string();
     if !out.is_empty() && !out.ends_with('\n') {

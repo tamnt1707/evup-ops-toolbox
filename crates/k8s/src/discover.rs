@@ -1,4 +1,4 @@
-//! Quét namespace / service / pod (chỉ đọc) để chọn đích cho tunnel.
+//! Read-only namespace / service / pod scans used to pick tunnel targets.
 use ops_core::{run_cmd, Error, Result};
 use serde::Deserialize;
 use std::time::Duration;
@@ -84,8 +84,8 @@ fn run(bin: &str, context: Option<&str>, args: &[&str]) -> Result<String> {
     }
 }
 
-/// Chọn dòng lỗi dễ hiểu nhất trong stderr của kubectl: bỏ dòng log klog (E1217 14:52 ...),
-/// ưu tiên dòng "error:", "Unable to connect", "Unauthorized"...
+/// Pick the most helpful line of kubectl stderr: skip klog lines (E1217 14:52 ...),
+/// prefer "error:", "Unable to connect", "Unauthorized"...
 pub fn best_error(stderr: &str) -> String {
     let lines: Vec<&str> = stderr.lines().map(str::trim).filter(|l| !l.is_empty()).collect();
     let is_klog = |l: &str| {
@@ -131,7 +131,7 @@ pub fn list_services_with(bin: &str, context: Option<&str>, ns: &str) -> Result<
     Ok(v)
 }
 
-/// Chỉ pod đang Running.
+/// Running pods only.
 pub fn list_pods_with(bin: &str, context: Option<&str>, ns: &str) -> Result<Vec<Resource>> {
     if !name_ok(ns) {
         return Err(Error::Command("namespace không hợp lệ".into()));

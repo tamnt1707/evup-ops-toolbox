@@ -43,7 +43,7 @@ export component Sidebar inherits Rectangle {
             Text { text: "Ops Toolbox"; font-weight: 700; font-size: 13px; vertical-alignment: center; color: Theme.text; }
         }
         Text { text: "CÔNG CỤ"; font-size: 10px; font-weight: 700; color: Theme.muted; }
-        // Thêm mục mới = thêm một dòng Item + một màn hình trong app.slint.
+        // New entry = one Item line here + one screen in app.slint.
         Item { label: "AWS"; active: root.page == 0; clicked => { root.page = 0; } }
         Item { label: "Kubernetes"; active: root.page == 1; clicked => { root.page = 1; } }
         Item { label: "Tunnel"; active: root.page == 2; clicked => { root.page = 2; } }

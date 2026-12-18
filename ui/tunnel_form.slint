@@ -1,6 +1,6 @@
 import { TunnelRow } from "theme.slint";
 
-// Trạng thái và hành động của màn Tunnel; Rust đọc/ghi trực tiếp qua global này.
+// State and actions of the Tunnel screen; Rust reads and writes through this global.
 export global TunnelForm {
     in-out property <[TunnelRow]> tunnels;
     in-out property <[string]> context-options;
@@ -26,7 +26,7 @@ export global TunnelForm {
     in-out property <string> delete-id;
     in-out property <string> delete-name;
 
-    // Danh sách tự quét, hiển thị dạng select. Chỉ số: ns, res, inst, db.
+    // Auto-scanned lists shown as selects. Indexes: ns, res, inst, db.
     in-out property <[string]> ns-options;
     in-out property <int> ns-index;
     in-out property <string> ns-note;

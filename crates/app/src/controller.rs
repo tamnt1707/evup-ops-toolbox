@@ -16,7 +16,7 @@ pub struct Controller {
     checker: Checker,
     spawner: Spawner,
     on_change: OnChange,
-    /// Mỗi profile: (thế hệ check mới nhất, số check đang chạy).
+    /// Per profile: (latest check generation, number of checks running).
     checks: Arc<Mutex<HashMap<String, (u64, usize)>>>,
     login: Login,
     tunnels: Arc<TunnelManager>,
@@ -58,7 +58,7 @@ impl Controller {
         )
     }
 
-    /// Cho phép tiêm checker/spawner (test chạy đồng bộ, không gọi `aws` thật).
+    /// Allows injecting the checker/spawner (tests run synchronously and never call the real `aws`).
     pub fn with_parts(paths: Paths, checker: Checker, spawner: Spawner, on_change: OnChange) -> Self {
         let state = Arc::new(Mutex::new(AppState::default()));
         let tunnels = make_tunnels(Bins::detect(), &state, &on_change);
@@ -74,13 +74,13 @@ impl Controller {
         }
     }
 
-    /// Thay cách đăng nhập (test không gọi `aws` thật).
+    /// Replace how login works (tests never call the real `aws`).
     pub fn with_login(mut self, login: Login) -> Self {
         self.login = login;
         self
     }
 
-    /// Thay đường dẫn kubectl/aws/plugin (test dùng bản giả). Gọi trước khi có tunnel nào chạy.
+    /// Replace the kubectl/aws/plugin paths (tests use fakes). Call before any tunnel is running.
     pub fn with_bins(mut self, bins: Bins) -> Self {
         self.tunnels = make_tunnels(bins, &self.state, &self.on_change);
         self
@@ -99,7 +99,7 @@ impl Controller {
         mutate_shared(&self.state, &self.on_change, f);
     }
 
-    /// Nạp lại profile + context; check login các profile auto-check được.
+    /// Reload profiles and contexts; check the login of auto-checkable profiles.
     pub fn refresh_all(&self) {
         let profiles = ops_aws::load_profiles(&self.paths.aws_config, &self.paths.aws_credentials);
         let kube = ops_k8s::load_kubeconfig(&self.paths.kubeconfig);
@@ -148,12 +148,12 @@ impl Controller {
         }
     }
 
-    /// Kiểm tra thủ công một profile (mọi loại), chạy nền; luôn thay thế kết quả cũ hơn.
+    /// Manually check one profile (any kind) in the background; always supersedes older results.
     pub fn check_profile(&self, name: &str) {
         self.start_check(name, true);
     }
 
-    /// `force=false` (tự động): bỏ qua nếu profile đang có check chạy, tránh dồn tiến trình `aws`.
+    /// `force=false` (automatic): skip if a check is already running, to avoid piling up `aws` processes.
     fn start_check(&self, name: &str, force: bool) {
         let gen = {
             let mut m = self.checks.lock().unwrap();
@@ -198,7 +198,7 @@ impl Controller {
         self.check_profile(name);
     }
 
-    /// Đăng nhập chạy nền; xong (kể cả lỗi) thì tự kiểm tra lại trạng thái.
+    /// Log in in the background; when done (even on failure) check the status again.
     pub fn login_profile(&self, name: &str) {
         let Some(p) = self.snapshot().profiles.into_iter().map(|(p, _)| p).find(|p| p.name == name) else {
             return;
@@ -212,8 +212,8 @@ impl Controller {
         }));
     }
 
-    /// Nạp lại file cấu hình cục bộ (không gọi `aws`); chỉ báo UI khi có gì đổi.
-    /// Dùng để bắt thay đổi do công cụ khác (kubectx, aws configure...) mà không cần sự kiện focus.
+    /// Reload local config files (no `aws` calls); notify the UI only when something changed.
+    /// Picks up changes made by other tools (kubectx, aws configure...) without needing a focus event.
     pub fn reload_files(&self) {
         let profiles = ops_aws::load_profiles(&self.paths.aws_config, &self.paths.aws_credentials);
         let kube = ops_k8s::load_kubeconfig(&self.paths.kubeconfig);
@@ -230,11 +230,11 @@ impl Controller {
         if !changed {
             return;
         }
-        // Thay đổi thật: nạp lại đầy đủ (giữ trạng thái login cũ; profile mới được check).
+        // A real change: reload everything (keeps old login states; new profiles get checked).
         self.refresh_all();
     }
 
-    /// Nội dung cảnh báo cho hộp xác nhận xoá profile.
+    /// Warning text for the delete-profile confirmation.
     pub fn delete_warning(&self, name: &str) -> String {
         let s = self.snapshot();
         let cfg = std::fs::read_to_string(&self.paths.aws_config).unwrap_or_default();
@@ -272,7 +272,7 @@ impl Controller {
         }
     }
 
-    /// Mô tả hệ quả của việc đổi tên, hiện trong hộp xác nhận.
+    /// Describes the effects of a rename, shown in the confirmation dialog.
     pub fn rename_warning(&self, old: &str) -> String {
         let s = self.snapshot();
         let cfg = std::fs::read_to_string(&self.paths.aws_config).unwrap_or_default();
@@ -304,7 +304,7 @@ impl Controller {
         msg
     }
 
-    /// Đổi tên profile ở cả config và credentials; cập nhật profile đang chọn và các tunnel SSM dùng nó.
+    /// Rename a profile in config and credentials; update the selected profile and SSM tunnels that use it.
     pub fn rename_profile(&self, old: &str, new: &str) -> Result<(), String> {
         let new = new.trim();
         ops_aws::rename_profile(&self.paths.aws_config, &self.paths.aws_credentials, old, new)?;
@@ -359,7 +359,7 @@ impl Controller {
         self.snapshot().tunnels.into_iter().map(|(t, _)| t).collect()
     }
 
-    /// Thêm mới (id rỗng) hoặc sửa tunnel. Lỗi trả về để form hiển thị; tunnel đang chạy bị dừng khi sửa.
+    /// Add (empty id) or edit a tunnel. Errors are returned for the form; a running tunnel is stopped when edited.
     pub fn save_tunnel(&self, mut spec: TunnelSpec) -> Result<(), String> {
         if spec.id.is_empty() {
             spec.id = ops_tunnel::new_id();
@@ -378,7 +378,7 @@ impl Controller {
         Ok(())
     }
 
-    /// Đồng bộ trạng thái hiển thị với manager (sau khi lưu/sửa danh sách).
+    /// Sync the displayed status with the manager (after saving or editing the list).
     fn refresh_tunnel_status(&self) {
         let mgr = self.tunnels.clone();
         self.mutate(|s| {
@@ -420,7 +420,7 @@ impl Controller {
         }
     }
 
-    /// Gọi định kỳ: chỉ check profile đang chọn nếu auto-check được.
+    /// Called periodically: only checks the selected profile, and only if it is auto-checkable.
     pub fn tick(&self) {
         let s = self.snapshot();
         if let Some(sel) = &s.selected {
@@ -490,7 +490,7 @@ mod tests {
         assert_eq!(s.current_context.as_deref(), Some("a"));
         let mut calls = f.calls.lock().unwrap().clone();
         calls.sort();
-        assert_eq!(calls, ["dev", "oauth"]); // rolep không bị tự check
+        assert_eq!(calls, ["dev", "oauth"]); // rolep is not checked automatically
         assert!(matches!(s.status_of("dev"), Some(LoginStatus::LoggedIn { .. })));
         assert!(matches!(s.status_of("rolep"), Some(LoginStatus::Unknown)));
         assert!(f.changes.load(Ordering::SeqCst) > 0);
@@ -570,8 +570,8 @@ mod tests {
         };
         let queue: Arc<Mutex<Vec<Box<dyn FnOnce() + Send>>>> = Arc::new(Mutex::new(Vec::new()));
         let results = Arc::new(Mutex::new(vec![
-            LoginStatus::Expired,                                   // check đầu (chậm, cũ)
-            LoginStatus::LoggedIn { identity: "me".into() },        // check thủ công (mới)
+            LoginStatus::Expired,                                   // first check (slow, stale)
+            LoginStatus::LoggedIn { identity: "me".into() },        // manual check (newer)
         ]));
         let q2 = queue.clone();
         let rs = results.clone();
@@ -581,17 +581,17 @@ mod tests {
             Arc::new(move |f| q2.lock().unwrap().push(f)),
             Arc::new(|_| {}),
         );
-        c.refresh_all(); // tự động: xếp 1 check
-        c.refresh_all(); // tự động lần nữa: bị bỏ qua vì đang chạy
-        c.tick();        // chưa chọn profile nào: không làm gì
+        c.refresh_all(); // automatic: queues 1 check
+        c.refresh_all(); // automatic again: skipped because one is running
+        c.tick();        // no profile selected: does nothing
         assert_eq!(queue.lock().unwrap().len(), 1);
-        c.check_profile("dev"); // thủ công: thay thế
+        c.check_profile("dev"); // manual: supersedes
         assert_eq!(queue.lock().unwrap().len(), 2);
         let mut tasks: Vec<_> = queue.lock().unwrap().drain(..).collect();
-        // Check cũ chạy trước và nhận Expired (remove(0)), check mới nhận LoggedIn sau đó.
+        // The older check runs first and gets Expired (remove(0)); the newer one gets LoggedIn afterwards.
         let newer = tasks.pop().unwrap();
         let older = tasks.pop().unwrap();
-        older(); // kết quả Expired phải bị bỏ vì không còn là mới nhất
+        older(); // the Expired result must be dropped because it is no longer the latest
         assert!(matches!(c.snapshot().status_of("dev"), Some(LoginStatus::Unknown)));
         newer();
         assert!(matches!(c.snapshot().status_of("dev"), Some(LoginStatus::LoggedIn { .. })));
@@ -619,7 +619,7 @@ mod tests {
         c.login_profile("oauth");
         assert_eq!(*ran.lock().unwrap(), ["oauth"]);
         assert!(c.snapshot().error.unwrap().contains("boom"));
-        assert_eq!(*f.calls.lock().unwrap(), ["oauth"]); // tự check lại sau đăng nhập
+        assert_eq!(*f.calls.lock().unwrap(), ["oauth"]); // checked again after login
     }
 
     #[test]
@@ -629,7 +629,7 @@ mod tests {
         let n = f.changes.load(Ordering::SeqCst);
         f.c.reload_files();
         assert_eq!(f.changes.load(Ordering::SeqCst), n, "không đổi thì không báo UI");
-        // công cụ khác đổi current-context
+        // another tool changes current-context
         ops_k8s::set_current_context(&f.paths.kubeconfig, "b-prod").unwrap();
         f.c.reload_files();
         assert_eq!(f.c.snapshot().current_context.as_deref(), Some("b-prod"));
@@ -699,17 +699,17 @@ mod tests {
         assert_eq!(s.tunnels.len(), 1);
         let id = s.tunnels[0].0.id.clone();
         assert!(!id.is_empty());
-        // trùng tên / cổng bị từ chối, danh sách không đổi
+        // duplicate name / port is rejected and the list is unchanged
         assert!(f.c.save_tunnel(tspec("db", free_port())).is_err());
         assert!(f.c.save_tunnel(tspec("cache", p)).is_err());
         assert_eq!(f.c.snapshot().tunnels.len(), 1);
-        // sửa cổng của chính nó (cùng id) được phép
+        // changing its own port (same id) is allowed
         let mut edit = f.c.snapshot().tunnels[0].0.clone();
         edit.local_port = free_port();
         let new_port = edit.local_port;
         f.c.save_tunnel(edit).unwrap();
         assert_eq!(f.c.snapshot().tunnels[0].0.local_port, new_port);
-        // lưu xuống đĩa và nạp lại
+        // saved to disk and loadable again
         let on_disk = ops_tunnel::load_specs(&f.paths.tunnels_file).unwrap();
         assert_eq!(on_disk.len(), 1);
         assert_eq!(on_disk[0].id, id);
@@ -738,7 +738,7 @@ mod tests {
         c.stop_tunnel(&id);
         assert_eq!(c.snapshot().tunnels[0].1, TunnelStatus::Stopped);
 
-        // cổng bận -> lỗi hiện ở state.error, không chạy
+        // busy port -> the error shows in state.error and nothing runs
         let l = ops_tunnel::bind_local(0).unwrap();
         let busy = l.local_addr().unwrap().port();
         let mut s2 = c.snapshot().tunnels[0].0.clone();

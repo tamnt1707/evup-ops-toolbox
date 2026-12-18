@@ -12,7 +12,7 @@ pub enum ProfileKind {
 }
 
 impl ProfileKind {
-    /// Profile không tương tác, an toàn để tự kiểm tra nền.
+    /// Non-interactive profiles that are safe to check automatically in the background.
     pub fn auto_checkable(&self) -> bool {
         matches!(self, ProfileKind::Static | ProfileKind::Sso | ProfileKind::LoginSession)
     }
@@ -25,7 +25,7 @@ pub struct Profile {
     pub region: Option<String>,
 }
 
-/// Parse INI đơn giản -> (section, key -> value). Chỉ giữ key cần thiết, không giữ secret.
+/// Minimal INI parser -> (section, key -> value). Keeps only the needed keys, never secrets.
 fn parse_ini(text: &str, strip_profile_prefix: bool) -> BTreeMap<String, BTreeMap<String, String>> {
     const KEYS: &[&str] = &[
         "region", "login_session", "sso_session", "sso_start_url", "sso_account_id",
@@ -35,7 +35,7 @@ fn parse_ini(text: &str, strip_profile_prefix: bool) -> BTreeMap<String, BTreeMa
     let mut out: BTreeMap<String, BTreeMap<String, String>> = BTreeMap::new();
     let mut cur: Option<String> = None;
     for raw in text.lines() {
-        // Dòng thụt vào là cấu hình con (vd `s3 =` ... `  region = x`), không phải key của profile.
+        // Indented lines are sub-settings (e.g. `s3 =` ... `  region = x`), not profile keys.
         if raw.starts_with(char::is_whitespace) && !raw.trim().is_empty() && !raw.trim().starts_with('[') {
             continue;
         }
@@ -63,7 +63,7 @@ fn parse_ini(text: &str, strip_profile_prefix: bool) -> BTreeMap<String, BTreeMa
         if let (Some(sec), Some((k, v))) = (&cur, line.split_once('=')) {
             let k = k.trim();
             if KEYS.contains(&k) {
-                // aws_access_key_id chỉ để biết "có key"; không lưu giá trị.
+                // aws_access_key_id only records that a key exists; its value is not stored.
                 let v = if k == "aws_access_key_id" { String::new() } else { v.trim().to_string() };
                 out.get_mut(sec).unwrap().insert(k.to_string(), v);
             }

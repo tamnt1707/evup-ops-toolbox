@@ -1,4 +1,4 @@
-//! Quét tài nguyên cho form tunnel. Chạy lệnh chỉ đọc; gọi từ thread nền.
+//! Resource scans for the tunnel form. Read-only commands; call from a background thread.
 use ops_aws::{DbEndpoint, Instance};
 use ops_k8s::Resource;
 use ops_tunnel::Kind;
@@ -16,7 +16,7 @@ pub fn resources(context: Option<&str>, namespace: &str, kind: Kind) -> Result<V
     .map_err(|e| e.to_string())
 }
 
-/// `filter`: `Key=Value` lọc theo tag phía AWS, còn lại lọc theo tên/ID.
+/// `filter`: `Key=Value` filters by tag on the AWS side; anything else filters by name/ID.
 pub fn instances(profile: &str, region: &str, filter: &str) -> Result<Vec<Instance>, String> {
     let (tag, needle) = ops_aws::parse_filter(filter);
     let list = ops_aws::list_instances_with(

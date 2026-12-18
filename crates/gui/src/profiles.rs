@@ -1,4 +1,4 @@
-//! Hộp thoại thêm / đổi tên AWS profile: nối `ProfileForm` (Slint global) với Controller.
+//! Add / rename AWS profile dialogs: connects `ProfileForm` (Slint global) to the Controller.
 use crate::{AppWindow, ProfileForm};
 use ops_app::Controller;
 use slint::ComponentHandle;
@@ -11,7 +11,7 @@ fn clear_add(g: &ProfileForm<'_>) {
     g.set_role_name("".into());
     g.set_region("".into());
     g.set_key_id("".into());
-    g.set_secret("".into()); // không giữ secret lại trong UI
+    g.set_secret("".into()); // do not keep the secret in the UI
     g.set_error("".into());
 }
 

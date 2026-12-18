@@ -1,5 +1,5 @@
 #!/bin/sh
-# Sinh assets/AppIcon.icns từ assets/icon.svg (cần rsvg-convert và iconutil).
+# Generate assets/AppIcon.icns from assets/icon.svg (needs rsvg-convert and iconutil).
 set -e
 cd "$(dirname "$0")"
 set_dir="$(mktemp -d)/AppIcon.iconset"

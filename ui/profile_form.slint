@@ -1,4 +1,4 @@
-// Trạng thái và hành động của hộp thoại thêm / đổi tên profile; Rust đọc/ghi qua global này.
+// State and actions of the add / rename profile dialogs; Rust reads and writes through this global.
 export global ProfileForm {
     in-out property <bool> add-open;
     in-out property <int> type-index; // 0 SSO, 1 access key

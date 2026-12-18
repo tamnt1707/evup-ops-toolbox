@@ -1,4 +1,4 @@
-//! Logic ứng dụng, không phụ thuộc UI: state, file env, controller.
+//! UI-independent application logic: state, env file, controller.
 pub mod cloud;
 pub mod controller;
 pub mod discover;

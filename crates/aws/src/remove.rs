@@ -1,4 +1,4 @@
-//! Xoá profile khỏi ~/.aws/config và ~/.aws/credentials, có sao lưu `.ops-bak`.
+//! Remove a profile from ~/.aws/config and ~/.aws/credentials, with `.ops-bak` backups.
 use ops_core::{atomic_write, Error, Result};
 use std::path::{Path, PathBuf};
 
@@ -20,7 +20,7 @@ pub(crate) fn is_config_header_for(inner: &str, name: &str) -> bool {
     }
 }
 
-/// Bỏ section khớp `pred` (từ dòng header đến ngay trước header kế tiếp); phần còn lại giữ nguyên từng byte.
+/// Drop sections matching `pred` (header up to the next header); everything else is kept byte for byte.
 fn remove_sections(text: &str, pred: impl Fn(&str) -> bool) -> (String, bool) {
     let mut out = String::with_capacity(text.len());
     let (mut skipping, mut removed) = (false, false);
@@ -44,7 +44,7 @@ pub fn remove_from_credentials(text: &str, name: &str) -> (String, bool) {
     remove_sections(text, |h| h == name)
 }
 
-/// Tên các profile trong config đang dùng `name` làm `source_profile`.
+/// Names of profiles in config that use `name` as their `source_profile`.
 pub fn dependents_in(config: &str, name: &str) -> Vec<String> {
     let mut out = Vec::new();
     let mut cur: Option<String> = None;
@@ -79,7 +79,7 @@ pub(crate) fn read_opt(p: &Path) -> Result<Option<String>> {
     }
 }
 
-/// Sao lưu cả hai file (nếu có gì sẽ đổi) rồi mới sửa. Không có section nào khớp thì không đụng file nào.
+/// Back up both files (if anything will change) before editing. Touch nothing when no section matches.
 pub fn remove_profile(config_path: &Path, credentials_path: &Path, name: &str) -> Result<RemoveReport> {
     let cfg = read_opt(config_path)?;
     let cred = read_opt(credentials_path)?;
@@ -88,7 +88,7 @@ pub fn remove_profile(config_path: &Path, credentials_path: &Path, name: &str) -
     let cfg_changed = new_cfg.as_ref().is_some_and(|(_, r)| *r);
     let cred_changed = new_cred.as_ref().is_some_and(|(_, r)| *r);
 
-    // Sao lưu trước, đủ cả hai file gốc, để khôi phục được từ cùng một thời điểm.
+    // Back up both originals first so they can be restored from the same point in time.
     if cfg_changed || cred_changed {
         if let Some(t) = &cfg {
             atomic_write(&backup_path(config_path), t)?;
@@ -120,7 +120,7 @@ mod tests {
         assert!(removed);
         assert!(!out.contains("[profile stock-dev]\n") && !out.contains("ap-northeast-1"));
         assert!(out.contains("[profile stock-dev-oauth]") && out.contains("[sso-session s]") && out.contains("[default]"));
-        // Ghép lại section đã xoá phải ra đúng bản gốc.
+        // Re-inserting the removed section must reproduce the original.
         let removed_part = "[profile stock-dev]\nregion = ap-northeast-1\n\n";
         assert_eq!(out.replacen("[profile stock-dev-oauth]", &format!("{removed_part}[profile stock-dev-oauth]"), 1), CFG);
 
@@ -136,7 +136,7 @@ mod tests {
         assert!(r && out.is_empty());
         let (out, r) = remove_from_config(CFG, "nope");
         assert!(!r && out == CFG);
-        let (out, r) = remove_from_config(CFG, "stock"); // tiền tố không được khớp
+        let (out, r) = remove_from_config(CFG, "stock"); // a prefix must not match
         assert!(!r && out == CFG);
     }
 

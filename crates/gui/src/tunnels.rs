@@ -1,10 +1,10 @@
-//! Màn Tunnel: nối `TunnelForm` (Slint global) với Controller và các hàm quét.
+//! Tunnel screen: connects `TunnelForm` (Slint global) to the Controller and the scan functions.
 use crate::{short_name, AppWindow, TunnelForm, TunnelRow};
 use ops_app::{discover, AppState, Controller};
 use ops_tunnel::{Kind, Target, TunnelSpec, TunnelStatus};
 use slint::{ComponentHandle, ModelRc, SharedString, VecModel};
 
-/// Một lựa chọn trong hộp chọn kết quả quét.
+/// One choice in a scanned select list.
 #[derive(Clone)]
 struct Choice {
     value: String,
@@ -13,7 +13,7 @@ struct Choice {
 }
 
 thread_local! {
-    /// Tên do app tự điền lần cuối; chỉ ghi đè tên khi nó còn trống hoặc vẫn là tên tự điền đó.
+    /// Last name filled in by the app; overwrite the name only when it is empty or still that value.
     static AUTO_NAME: std::cell::RefCell<String> = const { std::cell::RefCell::new(String::new()) };
 }
 
@@ -80,7 +80,7 @@ fn profile_region(s: &AppState, name: &str) -> String {
     s.profiles.iter().find(|(p, _)| p.name == name).and_then(|(p, _)| p.region.clone()).unwrap_or_default()
 }
 
-/// Tên profile và region đang chọn trong form (region rỗng thì lấy của profile).
+/// Profile and region selected in the form (an empty region falls back to the profile's).
 fn form_profile_region(ui: &AppWindow, ctl: &Controller) -> Result<(String, String), String> {
     let g = ui.global::<TunnelForm>();
     let s = ctl.snapshot();
@@ -120,7 +120,7 @@ struct Lists {
 }
 
 thread_local! {
-    /// "profile/region" của lần quét EC2 gần nhất, để bỏ qua sự kiện rời ô region khi không đổi gì.
+    /// "profile/region" of the latest EC2 scan, to ignore region-field blur events that change nothing.
     static LAST_SCOPE: std::cell::RefCell<String> = const { std::cell::RefCell::new(String::new()) };
     static LISTS: std::cell::RefCell<Lists> = std::cell::RefCell::new(Lists::default());
 }
@@ -137,7 +137,7 @@ fn kind_of(g: &TunnelForm<'_>) -> Kind {
     if g.get_kind_index() == 1 { Kind::Pod } else { Kind::Svc }
 }
 
-/// Giá trị đang chọn của một danh sách trong form ("" = chưa chọn).
+/// Current value of one list in the form ("" = not selected).
 fn current(g: &TunnelForm<'_>, k: usize) -> String {
     match k {
         NS => g.get_ns(),
@@ -157,7 +157,7 @@ fn set_current(g: &TunnelForm<'_>, k: usize, v: &str) {
     }
 }
 
-/// Đặt model, chỉ số chọn và dòng ghi chú cho danh sách k. Mục 0 luôn là "— Chọn … —".
+/// Set model, selected index and note of list k. Item 0 is always the "choose ..." placeholder.
 fn show(g: &TunnelForm<'_>, k: usize, labels: &[String], index: i32, note: &str) {
     let mut v: Vec<SharedString> = vec![PLACEHOLDER[k].into()];
     v.extend(labels.iter().map(|l| SharedString::from(l.as_str())));
@@ -182,7 +182,7 @@ fn clear_list(ui: &AppWindow, k: usize, note: &str) {
 
 type ScanOut = Result<Vec<(Choice, String)>, String>;
 
-/// Quét (chỉ đọc) trên thread nền rồi đổ kết quả vào select. Kết quả cũ hơn lần quét mới nhất bị bỏ.
+/// Scan (read-only) on a background thread and fill the select. Results older than the latest scan are dropped.
 fn load(ui: &AppWindow, ctl: &Controller, k: usize) {
     let g = ui.global::<TunnelForm>();
     let job: Box<dyn FnOnce() -> ScanOut + Send> = match k {
@@ -263,7 +263,7 @@ fn load(ui: &AppWindow, ctl: &Controller, k: usize) {
                 Ok(v) => fill(&ui, &ctl, k, v),
                 Err(e) => {
                     let g = ui.global::<TunnelForm>();
-                    // Giữ giá trị đã lưu (khi sửa tunnel) để vẫn thấy và vẫn lưu được.
+                    // Keep the saved value (when editing a tunnel) so it stays visible and can still be saved.
                     let cur = current(&g, k);
                     let kept: Vec<(Choice, String)> = if cur.is_empty() {
                         vec![]
@@ -279,7 +279,7 @@ fn load(ui: &AppWindow, ctl: &Controller, k: usize) {
     });
 }
 
-/// Đổ kết quả quét vào select; giữ lựa chọn cũ nếu còn, namespace thì ưu tiên "default". Còn lại bắt buộc chọn.
+/// Fill the select; keep the old choice if present, prefer "default" for namespaces, otherwise require a pick.
 fn fill(ui: &AppWindow, ctl: &Controller, k: usize, found: Vec<(Choice, String)>) {
     let g = ui.global::<TunnelForm>();
     let want = current(&g, k);
@@ -287,7 +287,7 @@ fn fill(ui: &AppWindow, ctl: &Controller, k: usize, found: Vec<(Choice, String)>
     let mut labels: Vec<String> = found.into_iter().map(|(_, l)| l).collect();
     let mut idx = choices.iter().position(|c| !want.is_empty() && c.value == want);
     if idx.is_none() && !want.is_empty() {
-        // Giá trị đã lưu không còn trong kết quả quét: vẫn hiện để người dùng thấy và đổi.
+        // The saved value is no longer in the scan: still show it so the user can see and change it.
         choices.insert(0, Choice { value: want.clone(), name: want.clone(), port: None });
         labels.insert(0, format!("{want}  (không còn trong kết quả quét)"));
         idx = Some(0);
@@ -307,7 +307,7 @@ fn fill(ui: &AppWindow, ctl: &Controller, k: usize, found: Vec<(Choice, String)>
     }
 }
 
-/// Áp lựa chọn thứ `i` (không tính mục "— Chọn —") của danh sách k vào form.
+/// Apply the i-th choice (not counting the placeholder) of list k to the form.
 fn apply(ui: &AppWindow, ctl: &Controller, k: usize, i: usize, user: bool) {
     let g = ui.global::<TunnelForm>();
     let Some(c) = LISTS.with(|l| l.borrow().items[k].get(i).cloned()) else { return };
@@ -337,12 +337,12 @@ fn fill_ports(g: &TunnelForm<'_>, port: Option<u16>, remote_always: bool) {
         g.set_remote(port.to_string().into());
     }
     if g.get_local().trim().is_empty() {
-        // Cổng < 1024 cần root: gợi ý cổng cao hơn.
+        // Ports < 1024 need root: suggest a higher one.
         g.set_local((if port >= 1024 { port } else { port + 10000 }).to_string().into());
     }
 }
 
-/// Người dùng chọn mục `index` (0 = "— Chọn —", tức bỏ chọn).
+/// The user picked item `index` (0 = the placeholder, i.e. clear the choice).
 fn choose(ui: &AppWindow, ctl: &Controller, k: usize, index: i32) {
     let g = ui.global::<TunnelForm>();
     if index <= 0 {
@@ -431,7 +431,7 @@ fn open_edit(ui: &AppWindow, ctl: &Controller, id: &str) {
 
 fn save(ui: &AppWindow, ctl: &Controller) {
     let g = ui.global::<TunnelForm>();
-    // Chỉ nhập một cổng thì dùng cho cả hai (phổ biến nhất: local = đích).
+    // If only one port is typed, use it for both (the common case: local = remote).
     let (mut local, mut remote) = (g.get_local().to_string(), g.get_remote().to_string());
     match (local.trim().is_empty(), remote.trim().is_empty()) {
         (true, false) => local = remote.clone(),
