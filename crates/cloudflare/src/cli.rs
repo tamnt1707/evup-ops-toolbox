@@ -219,7 +219,7 @@ impl Cf {
                 Kind::Kv => (vec!["kv", "namespaces", "list"], 100),
                 Kind::Queues => (vec!["queues", "list"], 100),
                 Kind::DurableObjects => (vec!["durable-objects", "namespaces", "list"], 100),
-                Kind::Tunnels => return Err(tr!("cf has no command that lists tunnels", "cf không có lệnh liệt kê tunnel")),
+                Kind::Tunnels => (vec!["tunnels", "list"], 100),
             };
             let mut listed = self.list(&args, per_page, Some(account));
             // Newer releases shorten `pages projects list` to `pages list`.
@@ -308,7 +308,6 @@ esac"#;
         assert_eq!(rows.iter().map(|r| r.title.as_str()).collect::<Vec<_>>(), ["a", "a1-b"]);
         assert_eq!(rows[1].detail, "modified 2026-12-01");
         assert_eq!(cf.section("a1", Kind::D1).rows.unwrap_err(), "no permission");
-        assert!(cf.section("a1", Kind::Tunnels).rows.is_err());
         assert!(cf.dns_records("../x").is_err());
     }
 
@@ -321,6 +320,7 @@ case "$*" in
   "auth whoami") echo '{"authenticated":true,"accounts":[{"id":"a1","name":"Me"}]}';;
   "queues list") echo '[{"queue_id":"q1","queue_name":"jobs"}]';;
   queues*) box 'Unknown arguments: per-page, perPage';;
+  "tunnels list --per-page 100") echo '[{"id":"t1","name":"office","status":"healthy"}]';;
   "pages projects list --per-page 10") echo '[{"id":"p1","name":"site"}]';;
   pages*) box 'Unknown command: list';;
   *) box 'Authentication error';;
@@ -329,6 +329,7 @@ esac"#;
         assert_eq!(shell.cf_accounts(&bin).unwrap().len(), 1);
         let cf = Cf { shell, bin };
         assert_eq!(cf.section("a1", Kind::Queues).rows.unwrap().len(), 1);
+        assert_eq!(cf.section("a1", Kind::Tunnels).rows.unwrap()[0].detail, "healthy");
         assert_eq!(cf.section("a1", Kind::Pages).rows.unwrap().len(), 1);
         assert_eq!(cf.section("a1", Kind::D1).rows.unwrap_err(), "Authentication error");
     }
@@ -363,6 +364,23 @@ esac"#;
             assert!(cf.usage("a1", Kind::Kv, bad).is_err(), "{bad:?}");
             assert!(cf.item("a1", Kind::D1, bad).is_err(), "{bad:?}");
         }
+    }
+
+    /// The SQL API already applies the sample weights to count and sum; weighting again inflated
+    /// every figure (D1 by more than ten times).
+    #[test]
+    fn analytics_queries_never_weight_the_samples_themselves() {
+        let (d, shell, bin) = fake("cf", "case \"$*\" in analytics*) echo \"$*\" >> sql; echo '{\"data\":[]}';; *) echo '[]';; esac");
+        let cf = Cf { shell, bin };
+        cf.workers_stats("a1").unwrap();
+        cf.traffic_stats("a1").unwrap();
+        cf.storage_stats("a1").unwrap();
+        cf.plan_usage("a1").unwrap();
+        for kind in Kind::ALL {
+            cf.usage("a1", kind, "x1").unwrap();
+        }
+        let sent = std::fs::read_to_string(d.path().join("sql")).unwrap();
+        assert!(sent.contains("events.d1Queries") && !sent.contains("sampleInterval"), "{sent}");
     }
 
     #[test]

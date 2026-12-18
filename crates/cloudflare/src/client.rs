@@ -201,7 +201,7 @@ impl Client {
         Client { base: base.to_string(), token: token.to_string(), agent }
     }
 
-    fn get(&self, path: &str) -> Result<Value, (u16, String)> {
+    pub(crate) fn get(&self, path: &str) -> Result<Value, (u16, String)> {
         let res = self.agent.get(format!("{}{path}", self.base)).header("Authorization", format!("Bearer {}", self.token)).call();
         let (status, v) = read_json(res)?;
         if (200..300).contains(&status) && v.get("success").and_then(Value::as_bool) == Some(true) {
@@ -445,6 +445,33 @@ mod tests {
         assert!(seen.lock().unwrap().is_empty());
         let r = c.dns_records("zone1").unwrap();
         assert_eq!((r[0].title.as_str(), r[0].detail.as_str()), ("A  a.example.com", "1.2.3.4  ·  proxied"));
+    }
+
+    /// What a Wrangler or token login reads: REST for the plan, GraphQL for usage.
+    #[test]
+    fn plan_and_usage_work_without_cf() {
+        let (base, seen) = server(|p| {
+            if p.contains("/subscriptions") {
+                ok(r#"[{"rate_plan":{"public_name":"Workers Paid"},"current_period_start":"2026-01-02T00:00:00Z"}]"#)
+            } else {
+                // Every dataset answers the same rows; each reader takes the fields it asked for.
+                let row = |id: &str| format!(r#"{{"dimensions":{{"date":"2000-01-01","databaseId":"{id}","actionType":"read"}},"sum":{{"requests":5,"cpuTimeUs":3000,"rowsRead":7,"rowsWritten":2,"readQueries":1,"writeQueries":1}}}}"#);
+                (200, format!(r#"{{"data":{{"viewer":{{"accounts":[{{"rows":[{},{}]}}]}}}}}}"#, row("db1"), row("other")))
+            }
+        });
+        let c = Client::with_base(&base, "t");
+        let plan = c.plan_usage("a1").unwrap();
+        assert_eq!((plan.plan, plan.since.as_str(), plan.errors.len()), (crate::Plan::Paid, "2026-01-02", 0));
+        let used = |l| plan.quotas.iter().find(|q| q.limit == l).map(|q| q.used);
+        assert_eq!(used(crate::Limit::WorkerRequests), Some(10));
+        assert_eq!(used(crate::Limit::WorkerCpuMs), Some(6));
+        assert_eq!(used(crate::Limit::D1RowsRead), Some(14));
+        assert_eq!(used(crate::Limit::KvReads), Some(10));
+        assert_eq!(used(crate::Limit::KvWrites), Some(0));
+        let u = c.usage("a1", Kind::D1, "db1").unwrap();
+        assert_eq!(u.series.len(), 3);
+        assert!(c.usage("a1", Kind::D1, "x'} ").is_err());
+        assert!(seen.lock().unwrap().iter().any(|l| l.starts_with("POST /graphql")));
     }
 
     #[test]

@@ -21,8 +21,8 @@ A small native app for macOS and Linux for everyday DevOps chores, written in Ru
 **Cloudflare (read-only)**
 - Dashboard for the last 7 days: Worker requests and errors, domain traffic, R2 storage.
 - One tab per service (domains, Workers, Pages, D1, R2, KV, Queues, Durable Objects, Tunnels), each with its charts.
-- With the `cf` login, the overview shows the Workers plan and how much of its included amounts is used. The figures are summed from analytics, so they are estimates, not the bill.
-- Click a resource for its details (for a domain, also its DNS records) and its own 7-day charts. Per-resource charts need the `cf` login; with a token or Wrangler only Workers and domains have them. A tab is fetched when you open it; Refresh fetches again.
+- The overview shows the Workers plan and how much of its included amounts is used. The figures are summed from analytics, so they are estimates, not the bill.
+- Click a resource for its details (for a domain, also its DNS records) and its own 7-day charts. A tab is fetched when you open it; Refresh fetches again.
 
 **Languages:** English (default) and Vietnamese, switched from the sidebar.
 
@@ -123,7 +123,7 @@ Create a **Custom Token** at <https://dash.cloudflare.com/profile/api-tokens> wi
 
 | Scope   | Permissions |
 |---------|-------------|
-| Account | Account Settings, Account Analytics, Workers Scripts, Cloudflare Pages, D1, Workers R2 Storage, Workers KV Storage, Queues, Cloudflare Tunnel |
+| Account | Account Settings, Account Analytics, Billing, Workers Scripts, Cloudflare Pages, D1, Workers R2 Storage, Workers KV Storage, Queues, Cloudflare Tunnel |
 | Zone    | Zone, DNS, Analytics |
 
 Paste it into the Cloudflare page. It is stored in the macOS Keychain, never in a file. Do not use the Global API Key. A missing permission only affects the part of the page that needs it.

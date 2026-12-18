@@ -43,7 +43,7 @@ pub struct Page {
     pub section: Option<Section>,
     /// Only the parts this tab draws are filled in; the rest stay empty.
     pub stats: Stats,
-    /// Plan and quotas, on the overview with the `cf` login.
+    /// Plan and quotas, on the overview.
     pub plan: Option<Result<PlanUsage, String>>,
 }
 
@@ -273,7 +273,7 @@ impl Cloud {
                 stats.traffic = t.join().unwrap_or_else(|_| Err(lost()));
             }
             if let Some(p) = p {
-                plan = p.join().unwrap_or_else(|_| Some(Err(lost())));
+                plan = Some(p.join().unwrap_or_else(|_| Err(lost())));
             }
         });
         Ok(Some(Page { auth: self.auth(), accounts, account_id: id, tab, section, stats, plan }))
@@ -324,9 +324,11 @@ impl Cloud {
         })
     }
 
-    fn plan(&self, source: &Source, account: &str) -> Option<Result<PlanUsage, String>> {
-        let Source::Cf(cf) = source else { return None };
-        Some(self.part(account, |c| &mut c.plan, || cf.plan_usage(account)))
+    fn plan(&self, source: &Source, account: &str) -> Result<PlanUsage, String> {
+        self.part(account, |c| &mut c.plan, || match source {
+            Source::Api(c) => c.plan_usage(account),
+            Source::Cf(c) => c.plan_usage(account),
+        })
     }
 
     fn part<T: Clone>(
