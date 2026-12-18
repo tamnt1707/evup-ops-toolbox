@@ -77,7 +77,7 @@ Instead of a token you can connect with [Wrangler](https://developers.cloudflare
 | | Token | Wrangler | cf |
 |---|---|---|---|
 | Resource lists | yes | what the login allows | yes, except Tunnels |
-| Charts | yes | what the login allows | not yet |
+| Charts | yes | what the login allows | yes, through `cf analytics sql` |
 
 These logins can also write to your account. The app only reads with them.
 

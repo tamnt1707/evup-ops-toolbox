@@ -194,6 +194,17 @@ impl Cf {
         Ok(all)
     }
 
+    /// Rows of one `cf analytics sql` query (read-only: the endpoint only runs SELECTs).
+    pub(crate) fn query(&self, account: &str, sql: &str, from: &str, to: &str) -> Result<Vec<Value>, String> {
+        let args = ["analytics", "sql", "post", "--scope-account-tag", account, "--time-range-start", from, "--time-range-end", to, "--query", sql];
+        let out = self.shell.run(&self.bin, &args, LIST_TIMEOUT, Some(account), None)?;
+        if !out.status_ok {
+            return Err(last_line(&out.stderr));
+        }
+        let rows = json_in(&out.stdout).and_then(|v| v.get("data").and_then(Value::as_array).cloned());
+        rows.ok_or_else(|| tr!("cf did not return JSON", "cf không trả về JSON"))
+    }
+
     pub fn section(&self, account: &str, kind: Kind) -> Section {
         let rows = (|| {
             check_id(account)?;

@@ -1,4 +1,6 @@
-//! Usage statistics from the GraphQL Analytics API. These are POSTed queries, never mutations.
+//! Usage statistics: from the GraphQL Analytics API (POSTed queries, never mutations), or from
+//! `cf analytics sql` when `cf` is the login.
+use crate::cli::Cf;
 use crate::client::{check_id, Client};
 use ops_core::tr;
 use serde_json::{json, Value};
@@ -92,6 +94,27 @@ fn ranked(map: BTreeMap<String, u64>) -> Vec<(String, u64)> {
     v
 }
 
+fn workers_from(dates: &[String], rows: &[Value]) -> Workers {
+    let mut top = BTreeMap::new();
+    for r in rows {
+        *top.entry(dim(r, "scriptName").to_string()).or_insert(0) += num(r, "sum", "requests");
+    }
+    Workers { days: by_day(dates, rows, ("sum", "errors")), top: ranked(top) }
+}
+
+/// Storage is a level, not a flow: take each bucket's newest day.
+fn storage_from(rows: &[Value]) -> Vec<(String, u64)> {
+    let mut newest: BTreeMap<String, (String, u64)> = BTreeMap::new();
+    for r in rows {
+        let (bucket, day, size) = (dim(r, "bucketName").to_string(), dim(r, "date").to_string(), num(r, "max", "payloadSize"));
+        let e = newest.entry(bucket).or_insert_with(|| (day.clone(), size));
+        if day > e.0 || (day == e.0 && size > e.1) {
+            *e = (day, size);
+        }
+    }
+    ranked(newest.into_iter().map(|(k, (_, v))| (k, v)).collect())
+}
+
 impl Client {
     /// `permission` is the one this query needs, named in the error shown to the user.
     fn graphql(&self, query: &str, variables: Value, permission: &str) -> Result<Value, String> {
@@ -118,11 +141,7 @@ impl Client {
             "workersInvocationsAdaptive(limit: 10000, filter: {date_geq: $from, date_leq: $to}) { sum { requests errors } dimensions { date scriptName } }",
             dates,
         )?;
-        let mut top = BTreeMap::new();
-        for r in &rows {
-            *top.entry(dim(r, "scriptName").to_string()).or_insert(0) += num(r, "sum", "requests");
-        }
-        Ok(Workers { days: by_day(dates, &rows, ("sum", "errors")), top: ranked(top) })
+        Ok(workers_from(dates, &rows))
     }
 
     fn storage(&self, account: &str, dates: &[String]) -> Result<Vec<(String, u64)>, String> {
@@ -131,16 +150,7 @@ impl Client {
             "r2StorageAdaptiveGroups(limit: 10000, filter: {date_geq: $from, date_leq: $to}) { max { payloadSize } dimensions { date bucketName } }",
             dates,
         )?;
-        // Storage is a level, not a flow: take each bucket's newest day.
-        let mut newest: BTreeMap<String, (String, u64)> = BTreeMap::new();
-        for r in &rows {
-            let (bucket, day, size) = (dim(r, "bucketName").to_string(), dim(r, "date").to_string(), num(r, "max", "payloadSize"));
-            let e = newest.entry(bucket).or_insert_with(|| (day.clone(), size));
-            if day > e.0 || (day == e.0 && size > e.1) {
-                *e = (day, size);
-            }
-        }
-        Ok(ranked(newest.into_iter().map(|(k, (_, v))| (k, v)).collect()))
+        Ok(storage_from(&rows))
     }
 
     fn traffic(&self, zones: &[String], dates: &[String]) -> Result<Vec<Day>, String> {
@@ -176,9 +186,82 @@ impl Client {
     }
 }
 
+const WORKERS_SQL: &str = "SELECT toDate(timestamp) AS day, scriptName, sum(sampleInterval) AS requests, \
+     sumIf(sampleInterval, status != 'success' AND status != 'clientDisconnected' AND status != 'responseStreamDisconnected') AS errors \
+     FROM events.workersInvocations GROUP BY day, scriptName ORDER BY day LIMIT 10000";
+const TRAFFIC_SQL: &str = "SELECT toDate(timestamp) AS day, sum(sampleInterval) AS requests, sum(edgeResponseBytes * sampleInterval) AS bytes \
+     FROM events.httpRequests WHERE requestSource = 'eyeball' GROUP BY day ORDER BY day LIMIT 100";
+const STORAGE_SQL: &str = "SELECT bucketName, toDate(usageReportTimestamp) AS day, max(payloadSizeBytes) AS bytes \
+     FROM states.r2CombinedStorage GROUP BY bucketName, day ORDER BY day LIMIT 10000";
+
+/// SQL numbers may arrive as integers, floats or strings.
+fn count(v: &Value, key: &str) -> u64 {
+    let Some(n) = v.get(key) else { return 0 };
+    n.as_u64().or_else(|| n.as_f64().map(|f| f as u64)).or_else(|| n.as_str().and_then(|s| s.parse().ok())).unwrap_or(0)
+}
+
+/// Turn a SQL row into the shape of a GraphQL one, so both sources are summed the same way.
+fn grouped(r: &Value) -> Value {
+    json!({
+        "dimensions": { "date": r.get("day"), "scriptName": r.get("scriptName"), "bucketName": r.get("bucketName") },
+        "sum": { "requests": count(r, "requests"), "errors": count(r, "errors"), "bytes": count(r, "bytes") },
+        "max": { "payloadSize": count(r, "bytes") },
+    })
+}
+
+impl Cf {
+    /// The same statistics as `Client::stats`, for every zone of the account.
+    pub fn stats(&self, account: &str) -> Stats {
+        let dates = window();
+        let rows = |sql: &str| -> Result<Vec<Value>, String> {
+            check_id(account)?;
+            let from = format!("{}T00:00:00Z", dates.first().map_or("", String::as_str));
+            let to = format!("{}T23:59:59Z", dates.last().map_or("", String::as_str));
+            Ok(self.query(account, sql, &from, &to)?.iter().map(grouped).collect())
+        };
+        std::thread::scope(|s| {
+            let w = s.spawn(|| rows(WORKERS_SQL));
+            let t = s.spawn(|| rows(TRAFFIC_SQL));
+            let storage = rows(STORAGE_SQL);
+            let lost = || tr!("internal error", "lỗi nội bộ");
+            Stats {
+                workers: w.join().unwrap_or_else(|_| Err(lost())).map(|r| workers_from(&dates, &r)),
+                traffic: t.join().unwrap_or_else(|_| Err(lost())).map(|r| by_day(&dates, &r, ("sum", "bytes"))),
+                storage: storage.map(|r| storage_from(&r)),
+            }
+        })
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn builds_the_charts_from_cf_sql_rows() {
+        use std::os::unix::fs::PermissionsExt;
+        let d = tempfile::tempdir().unwrap();
+        let bin = d.path().join("cf");
+        let today = window().pop().unwrap();
+        let script = format!(
+            r#"#!/bin/sh
+case "$*" in
+  *workersInvocations*) echo '{{"data":[{{"day":"{today}","scriptName":"api","requests":10,"errors":2}},{{"day":"{today}","scriptName":"web","requests":"30","errors":0}}]}}';;
+  *httpRequests*) echo '{{"data":[{{"day":"{today}","requests":7,"bytes":700.0}}]}}';;
+  *) echo '┌ Error' >&2; echo '│ no access' >&2; exit 1;;
+esac
+"#
+        );
+        std::fs::write(&bin, script).unwrap();
+        std::fs::set_permissions(&bin, std::fs::Permissions::from_mode(0o755)).unwrap();
+        let shell = crate::cli::Shell { path: "/usr/bin:/bin".into(), cwd: d.path().into() };
+        let s = Cf { shell, bin: bin.to_string_lossy().into_owned() }.stats("a1");
+        let w = s.workers.unwrap();
+        assert_eq!(w.top, [("web".to_string(), 30), ("api".to_string(), 10)]);
+        assert_eq!(w.days.last().unwrap(), &Day { date: today.clone(), requests: 40, second: 2 });
+        assert_eq!(s.traffic.unwrap().last().unwrap(), &Day { date: today, requests: 7, second: 700 });
+        assert_eq!(s.storage.unwrap_err(), "no access");
+    }
 
     #[test]
     fn formats_dates_from_day_numbers() {

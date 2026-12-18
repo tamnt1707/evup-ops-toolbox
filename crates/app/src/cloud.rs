@@ -182,10 +182,7 @@ impl Cloud {
                     .collect();
                 c.stats(&id, &zones)
             }
-            Source::Cf(_) => {
-                let none = || tr!("Charts are not supported with cf yet. Use an API token or Wrangler", "Chưa hỗ trợ biểu đồ khi dùng cf. Hãy dùng API token hoặc Wrangler");
-                Stats { workers: Err(none()), traffic: Err(none()), storage: Err(none()) }
-            }
+            Source::Cf(c) => c.stats(&id),
         };
         Ok(Some(Overview { auth: self.auth(), accounts, account_id: id, sections, stats }))
     }
@@ -244,7 +241,7 @@ esac"#;
         assert_eq!(c.connect(Tool::Cf, quiet).unwrap(), Connect::Ready);
         let o = c.overview("").unwrap().unwrap();
         assert_eq!((o.auth, o.account_id.as_str()), (Auth::Cli(Tool::Cf), "a1"));
-        assert!(o.stats.workers.is_err());
+        assert!(o.stats.workers.is_err(), "the fake prints no analytics rows");
 
         c.disconnect().unwrap();
         assert_eq!(c.auth(), Auth::Token);

@@ -247,8 +247,8 @@ msgstr "{0} tunnel · kubectl port-forward"
 msgid "Or use a command line login"
 msgstr "Hoặc dùng đăng nhập của công cụ dòng lệnh"
 
-msgid "An existing login is reused; otherwise your browser opens. The app only reads, but these logins can also write.\nWrangler shows charts if its login allows it. With the new Cloudflare CLI (cf) the app lists resources, without charts."
-msgstr "Đã đăng nhập sẵn thì dùng luôn, chưa thì trình duyệt sẽ mở. App chỉ đọc, nhưng các đăng nhập này có cả quyền ghi.\nWrangler hiện được biểu đồ nếu đăng nhập cho phép. Với Cloudflare CLI mới (cf), app chỉ liệt kê tài nguyên, chưa có biểu đồ."
+msgid "An existing login is reused; otherwise your browser opens. The app only reads, but these logins can also write.\nCharts and lists show what the login is allowed to read. The new Cloudflare CLI (cf) cannot list tunnels."
+msgstr "Đã đăng nhập sẵn thì dùng luôn, chưa thì trình duyệt sẽ mở. App chỉ đọc, nhưng các đăng nhập này có cả quyền ghi.\nBiểu đồ và danh sách hiện theo quyền của đăng nhập. Cloudflare CLI mới (cf) không liệt kê được tunnel."
 
 msgid "Connect with Wrangler"
 msgstr "Kết nối bằng Wrangler"
