@@ -1,0 +1,25 @@
+[package]
+name = "ops-mcp"
+edition.workspace = true
+version.workspace = true
+license.workspace = true
+repository.workspace = true
+
+[[bin]]
+name = "ops-toolbox-mcp"
+path = "src/main.rs"
+
+[dependencies]
+ops-app = { path = "../app" }
+ops-aws = { path = "../aws" }
+ops-cloudflare = { path = "../cloudflare" }
+ops-core = { path = "../core" }
+ops-k8s = { path = "../k8s" }
+ops-tunnel = { path = "../tunnel" }
+rmcp = { version = "3", features = ["server", "macros", "transport-io"] }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+tokio = { version = "1", features = ["rt-multi-thread", "macros"] }
+
+[dev-dependencies]
+tempfile = "3"

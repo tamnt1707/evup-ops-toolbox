@@ -8,6 +8,7 @@ All notable changes to this project are written here. The format follows
 
 ### Added
 
+- An MCP server, `ops-toolbox-mcp`, so coding agents can read what the app reads: Cloudflare (including Worker logs and stack traces, with secrets masked), AWS profiles, Kubernetes contexts and tunnels. It changes nothing.
 - Cloudflare Workers: the databases, namespaces, buckets, Durable Objects and Workers each one is bound to, and the names of its variables and secrets (never their values).
 - Cloudflare D1, KV, R2, Queues and Durable Objects: which Workers use a resource.
 - Cloudflare domains: response codes (2xx to 5xx) and server errors per day, for all domains and for each one.

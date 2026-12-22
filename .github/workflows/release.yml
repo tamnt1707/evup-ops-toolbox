@@ -48,7 +48,8 @@ jobs:
             cp -R "target/bundle/Ops Toolbox.app" "dist/$out/"
             ditto -c -k --keepParent "dist/$out" "dist/$out.zip"
           else
-            cargo build --release --locked -p ops-gui --target ${{ matrix.target }}
+            cargo build --release --locked -p ops-gui -p ops-mcp --target ${{ matrix.target }}
+            cp "target/${{ matrix.target }}/release/ops-toolbox-mcp" "dist/$out/"
             cp "target/${{ matrix.target }}/release/ops-gui" "dist/$out/ops-toolbox"
             tar -C dist -czf "dist/$out.tar.gz" "$out"
           fi

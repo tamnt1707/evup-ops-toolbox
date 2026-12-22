@@ -6,6 +6,7 @@ license.workspace = true
 repository.workspace = true
 
 [dependencies]
+serde_json = "1"
 ops-cloudflare = { path = "../cloudflare" }
 ops-aws = { path = "../aws" }
 ops-core = { path = "../core" }

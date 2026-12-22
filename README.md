@@ -25,6 +25,9 @@ A small native app for macOS and Linux for everyday DevOps chores, written in Ru
 - A database also lists its heaviest queries; a Worker shows its CPU time and why requests failed.
 - Click a resource for its details (for a domain, also its DNS records) and its own 7-day charts. A tab is fetched when you open it; Refresh fetches again.
 
+**Agents (MCP)**
+- `ops-toolbox-mcp` lets coding agents read what the app reads, to find out why something fails. It changes nothing. See [Use it from a coding agent](#use-it-from-a-coding-agent).
+
 **Languages:** English (default) and Vietnamese, switched from the sidebar.
 
 **Theme:** follows the system, or light or dark, switched with the icon button next to the language.
@@ -120,13 +123,34 @@ source "$HOME/.config/ops-toolbox/env"
 
 The app writes `AWS_PROFILE` to that file. Terminals that are already open keep their old value.
 
+## Use it from a coding agent
+
+The app ships an [MCP](https://modelcontextprotocol.io) server over stdio. Connect Cloudflare in the app first; the server uses the same login and files.
+
+```sh
+claude mcp add --scope user ops-toolbox -- "/Applications/Ops Toolbox.app/Contents/MacOS/ops-toolbox-mcp"
+```
+
+On Linux, point the agent at the `ops-toolbox-mcp` file from the archive.
+
+| Tool | What it reads |
+|---|---|
+| `cloudflare_overview`, `cloudflare_list`, `cloudflare_resource` | Plan use, resources, charts, health, bindings, heavy D1 queries, DNS, response codes |
+| `cloudflare_worker_logs` | Errors, exceptions and stack traces of the last 1 to 168 hours |
+| `aws_profiles`, `aws_check_profile` | Profile names and whether one is logged in |
+| `kube_contexts`, `tunnels` | Contexts, and saved tunnels with their local port |
+
+- Every tool only reads. Nothing can be changed, deployed or deleted, and no token or AWS key is returned.
+- What the tools return goes to the agent's model provider. That includes logs: only a fixed set of fields is kept, and tokens, emails, IP addresses and URL queries are masked, but a Worker that logs personal data in free text can still expose it.
+- Logs need the `cf` login or an API token; Cloudflare refuses them to Wrangler's login.
+
 ## Cloudflare token
 
 Create a **Custom Token** at <https://dash.cloudflare.com/profile/api-tokens> with *Read* permissions only:
 
 | Scope   | Permissions |
 |---------|-------------|
-| Account | Account Settings, Account Analytics, Billing, Workers Scripts, Cloudflare Pages, D1, Workers R2 Storage, Workers KV Storage, Queues, Cloudflare Tunnel |
+| Account | Account Settings, Account Analytics, Billing, Workers Scripts, Cloudflare Pages, D1, Workers R2 Storage, Workers KV Storage, Queues, Cloudflare Tunnel, Workers Observability (logs, for agents) |
 | Zone    | Zone, DNS, Analytics |
 
 Paste it into the Cloudflare page. It is stored in the macOS Keychain, never in a file. Do not use the Global API Key. A missing permission only affects the part of the page that needs it.
@@ -164,6 +188,7 @@ crates/tunnel      tunnel definitions and process management
 crates/cloudflare  read-only Cloudflare API client
 crates/app         UI-independent application logic
 crates/gui         Slint bindings and the binary
+crates/mcp         MCP server for coding agents (read-only)
 ui/                Slint views
 lang/              translations (English is the source text)
 xtask/             app bundling

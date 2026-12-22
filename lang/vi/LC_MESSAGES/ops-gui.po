@@ -106,8 +106,8 @@ msgstr "Không có"
 msgid "Close"
 msgstr "Đóng"
 
-msgid "Create a Custom Token with these Read permissions:\n• Account: Account Settings, Billing, Workers Scripts, Cloudflare Pages, D1, Workers R2 Storage, Workers KV Storage, Queues, Cloudflare Tunnel, Account Analytics\n• Zone: Zone, DNS, Analytics\nDo not use the Global API Key. Do not grant Edit."
-msgstr "Tạo Custom Token với các quyền Read:\n• Account: Account Settings, Billing, Workers Scripts, Cloudflare Pages, D1, Workers R2 Storage, Workers KV Storage, Queues, Cloudflare Tunnel, Account Analytics\n• Zone: Zone, DNS, Analytics\nKhông dùng Global API Key. Đừng cấp quyền Edit."
+msgid "Create a Custom Token with these Read permissions:\n• Account: Account Settings, Billing, Workers Scripts, Cloudflare Pages, D1, Workers R2 Storage, Workers KV Storage, Queues, Cloudflare Tunnel, Account Analytics, Workers Observability\n• Zone: Zone, DNS, Analytics\nDo not use the Global API Key. Do not grant Edit."
+msgstr "Tạo Custom Token với các quyền Read:\n• Account: Account Settings, Billing, Workers Scripts, Cloudflare Pages, D1, Workers R2 Storage, Workers KV Storage, Queues, Cloudflare Tunnel, Account Analytics, Workers Observability\n• Zone: Zone, DNS, Analytics\nKhông dùng Global API Key. Đừng cấp quyền Edit."
 
 msgid "Logged in"
 msgstr "Đã đăng nhập"

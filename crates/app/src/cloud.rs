@@ -1,6 +1,6 @@
 //! Cloudflare page: token in the Keychain + API reads. Every function blocks; call from a background thread.
 use ops_core::tr;
-use ops_cloudflare::{login_shell_path, valid_token, Account, Cf, Client, Day, Kind, Row, Section, Shell, Stats, SystemStore, TokenStore, Tool, Workers, API_BASE, PlanUsage, Health, Query, Ranking, Binding, StatusDay};
+use ops_cloudflare::{login_shell_path, valid_token, Account, Cf, Client, Day, Kind, Row, Section, Shell, Stats, SystemStore, TokenStore, Tool, Workers, API_BASE, PlanUsage, Health, LogQuery, Query, Ranking, Binding, StatusDay};
 use ops_core::OnLine;
 use crate::dashboard::{self, Chart, Meter};
 use std::collections::{BTreeMap, HashMap};
@@ -271,14 +271,7 @@ impl Cloud {
     /// `None` = nothing to connect with yet.
     pub fn load(&self, account: &str, tab: Option<Kind>) -> Result<Option<Page>, String> {
         let Some(source) = self.source()? else { return Ok(None) };
-        let cached = self.cache().accounts.clone();
-        let accounts = match cached {
-            Some(a) => a,
-            None => match &source {
-                Source::Api(c) => c.accounts()?,
-                Source::Cf(c) => c.shell.cf_accounts(&c.bin)?,
-            },
-        };
+        let accounts = self.accounts_of(&source)?;
         let id = accounts
             .iter()
             .find(|a| a.id == account)
@@ -324,6 +317,36 @@ impl Cloud {
             _ => None,
         };
         Ok(Some(Page { status, rankings, auth: self.auth(), accounts, account_id: id, tab, section, stats, plan }))
+    }
+
+    fn accounts_of(&self, source: &Source) -> Result<Vec<Account>, String> {
+        let cached = self.cache().accounts.clone();
+        if let Some(a) = cached {
+            return Ok(a);
+        }
+        let accounts = match source {
+            Source::Api(c) => c.accounts()?,
+            Source::Cf(c) => c.shell.cf_accounts(&c.bin)?,
+        };
+        self.cache().accounts = Some(accounts.clone());
+        Ok(accounts)
+    }
+
+    fn connected(&self) -> Result<Source, String> {
+        self.source()?.ok_or_else(|| tr!("Cloudflare is not connected. Connect it in Ops Toolbox first", "Chưa kết nối Cloudflare. Hãy kết nối trong Ops Toolbox trước"))
+    }
+
+    /// Every account the login sees.
+    pub fn accounts(&self) -> Result<Vec<Account>, String> {
+        self.accounts_of(&self.connected()?)
+    }
+
+    /// Recent log events of one account's Workers, secrets masked.
+    pub fn logs(&self, account: &str, query: &LogQuery) -> Result<Vec<serde_json::Value>, String> {
+        match self.connected()? {
+            Source::Api(c) => c.logs(account, query),
+            Source::Cf(c) => c.logs(account, query),
+        }
     }
 
     // Each of these answers from the cache when it can; the lock is not held while fetching.

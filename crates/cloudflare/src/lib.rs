@@ -4,6 +4,8 @@ pub use binding::Binding;
 mod cli;
 mod client;
 mod insight;
+mod logs;
+pub use logs::{redact, LogQuery, MAX_LOG_EVENTS, MAX_LOG_HOURS};
 pub use insight::{Health, Query};
 mod plan;
 mod ranking;

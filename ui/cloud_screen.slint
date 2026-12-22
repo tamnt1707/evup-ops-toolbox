@@ -75,7 +75,7 @@ export component CloudScreen inherits Rectangle {
                         spacing: 10px;
                         Text { text: @tr("Connect with a read-only API token"); font-size: 14px; font-weight: 700; color: Theme.text; }
                         Text {
-                            text: @tr("Create a Custom Token with these Read permissions:\n• Account: Account Settings, Billing, Workers Scripts, Cloudflare Pages, D1, Workers R2 Storage, Workers KV Storage, Queues, Cloudflare Tunnel, Account Analytics\n• Zone: Zone, DNS, Analytics\nDo not use the Global API Key. Do not grant Edit.");
+                            text: @tr("Create a Custom Token with these Read permissions:\n• Account: Account Settings, Billing, Workers Scripts, Cloudflare Pages, D1, Workers R2 Storage, Workers KV Storage, Queues, Cloudflare Tunnel, Account Analytics, Workers Observability\n• Zone: Zone, DNS, Analytics\nDo not use the Global API Key. Do not grant Edit.");
                             font-size: 12px; color: Theme.text-dim; wrap: word-wrap;
                         }
                         HorizontalLayout { alignment: start; Btn { text: @tr("Open the token page"); clicked => { CloudForm.open-token-page(); } } }

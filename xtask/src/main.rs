@@ -6,11 +6,11 @@ fn workspace_root() -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR")).parent().unwrap().to_path_buf()
 }
 
-/// Create `<out>/Ops Toolbox.app/Contents/{Info.plist,MacOS/ops-toolbox}`.
+/// Create `<out>/Ops Toolbox.app/Contents/{Info.plist,MacOS/ops-toolbox,MacOS/ops-toolbox-mcp}`.
 /// The app's version, from the workspace (SemVer).
 const VERSION: &str = env!("CARGO_PKG_VERSION");
 
-fn bundle(release_bin: &Path, plist: &Path, icon: &Path, out: &Path) -> std::io::Result<PathBuf> {
+fn bundle(release_bin: &Path, mcp_bin: &Path, plist: &Path, icon: &Path, out: &Path) -> std::io::Result<PathBuf> {
     use std::os::unix::fs::PermissionsExt;
     let app = out.join("Ops Toolbox.app");
     let _ = std::fs::remove_dir_all(&app);
@@ -26,6 +26,10 @@ fn bundle(release_bin: &Path, plist: &Path, icon: &Path, out: &Path) -> std::io:
     let dst = macos.join("ops-toolbox");
     std::fs::copy(release_bin, &dst)?;
     std::fs::set_permissions(&dst, std::fs::Permissions::from_mode(0o755))?;
+    // The server coding agents start; see the README.
+    let mcp = macos.join("ops-toolbox-mcp");
+    std::fs::copy(mcp_bin, &mcp)?;
+    std::fs::set_permissions(&mcp, std::fs::Permissions::from_mode(0o755))?;
     Ok(app)
 }
 
@@ -35,7 +39,7 @@ fn main() {
             let root = workspace_root();
             // `cargo xtask bundle [target-triple]`
             let triple = std::env::args().nth(2);
-            let mut args = vec!["build", "--release", "-p", "ops-gui"];
+            let mut args = vec!["build", "--release", "-p", "ops-gui", "-p", "ops-mcp"];
             if let Some(t) = &triple {
                 args.extend(["--target", t]);
             }
@@ -47,6 +51,7 @@ fn main() {
             };
             let app = bundle(
                 &release.join("ops-gui"),
+                &release.join("ops-toolbox-mcp"),
                 &root.join("assets/Info.plist"),
                 &root.join("assets/AppIcon.icns"),
                 &root.join("target/bundle"),
@@ -70,12 +75,13 @@ mod tests {
         std::fs::write(&bin, "x").unwrap();
         let plist = workspace_root().join("assets/Info.plist");
         let icon = workspace_root().join("assets/AppIcon.icns");
-        let app = bundle(&bin, &plist, &icon, &d.path().join("out")).unwrap();
+        let app = bundle(&bin, &bin, &plist, &icon, &d.path().join("out")).unwrap();
         assert!(app.join("Contents/Resources/AppIcon.icns").is_file());
         let exe = app.join("Contents/MacOS/ops-toolbox");
         assert!(exe.is_file());
         assert_ne!(std::fs::metadata(&exe).unwrap().permissions().mode() & 0o111, 0);
         let p = std::fs::read_to_string(app.join("Contents/Info.plist")).unwrap();
+        assert!(app.join("Contents/MacOS/ops-toolbox-mcp").is_file());
         assert!(p.contains("<key>CFBundleIconFile</key><string>AppIcon</string>"));
         assert!(p.contains("<key>CFBundleExecutable</key><string>ops-toolbox</string>"));
         assert!(!p.contains("__VERSION__") && p.contains(&format!("<string>{}</string>", VERSION.split('-').next().unwrap())));
