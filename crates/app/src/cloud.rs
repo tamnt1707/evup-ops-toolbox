@@ -1,6 +1,6 @@
 //! Cloudflare page: token in the Keychain + API reads. Every function blocks; call from a background thread.
 use ops_core::tr;
-use ops_cloudflare::{login_shell_path, valid_token, Account, Cf, Client, Day, Kind, Row, Section, Shell, Stats, SystemStore, TokenStore, Tool, Workers, API_BASE, PlanUsage, Health, Query, Ranking};
+use ops_cloudflare::{login_shell_path, valid_token, Account, Cf, Client, Day, Kind, Row, Section, Shell, Stats, SystemStore, TokenStore, Tool, Workers, API_BASE, PlanUsage, Health, Query, Ranking, Binding, StatusDay};
 use ops_core::OnLine;
 use crate::dashboard::{self, Chart, Meter};
 use std::collections::{BTreeMap, HashMap};
@@ -45,6 +45,8 @@ pub struct Page {
     pub stats: Stats,
     /// Totals per resource of the open tab.
     pub rankings: Result<Vec<Ranking>, String>,
+    /// Response codes, on the domain tab.
+    pub status: Option<Result<Vec<StatusDay>, String>>,
     /// Plan and quotas, on the overview.
     pub plan: Option<Result<PlanUsage, String>>,
 }
@@ -60,7 +62,12 @@ struct Cache {
     storage: Option<Vec<(String, u64)>>,
     plan: Option<PlanUsage>,
     rankings: HashMap<Kind, Vec<Ranking>>,
+    status: Option<Vec<StatusDay>>,
+    bindings: Option<Arc<AllBindings>>,
 }
+
+/// (Worker, what it is bound to), for every Worker of the account.
+type AllBindings = Vec<(String, Vec<Binding>)>;
 
 /// Everything known about one resource.
 #[derive(Debug, Clone, PartialEq)]
@@ -72,12 +79,17 @@ pub struct Detail {
     pub records: Vec<Row>,
     /// Heaviest queries of a database.
     pub queries: Vec<Meter>,
+    /// What a Worker uses, or which Workers use a resource: (name, detail).
+    pub links: Vec<(String, String)>,
     /// Parts that could not be read.
     pub errors: Vec<String>,
 }
 
 /// Databases asked for their size at the same time.
 const D1_AT_ONCE: usize = 8;
+
+/// Workers asked for their bindings at the same time.
+const WORKERS_AT_ONCE: usize = 6;
 
 /// Where the resources come from: the REST API, or `cf` commands.
 enum Source {
@@ -97,6 +109,13 @@ impl Source {
         match self {
             Source::Api(c) => c.item(account, kind, id),
             Source::Cf(c) => c.item(account, kind, id),
+        }
+    }
+
+    fn bindings(&self, account: &str, script: &str) -> Result<Vec<Binding>, String> {
+        match self {
+            Source::Api(c) => c.bindings(account, script),
+            Source::Cf(c) => c.bindings(account, script),
         }
     }
 
@@ -300,7 +319,11 @@ impl Cloud {
             Some(Section { kind, rows: Ok(rows) }) if !rows.is_empty() => self.rankings(&source, &id, *kind, rows),
             _ => Ok(Vec::new()),
         };
-        Ok(Some(Page { rankings, auth: self.auth(), accounts, account_id: id, tab, section, stats, plan }))
+        let status = match &section {
+            Some(Section { kind: Kind::Zones, rows: Ok(rows) }) if !rows.is_empty() => Some(self.status(&source, &id, rows)),
+            _ => None,
+        };
+        Ok(Some(Page { status, rankings, auth: self.auth(), accounts, account_id: id, tab, section, stats, plan }))
     }
 
     // Each of these answers from the cache when it can; the lock is not held while fetching.
@@ -353,6 +376,53 @@ impl Cloud {
             Source::Api(c) => c.plan_usage(account),
             Source::Cf(c) => c.plan_usage(account),
         })
+    }
+
+    fn status(&self, source: &Source, account: &str, zones: &[Row]) -> Result<Vec<StatusDay>, String> {
+        self.part(account, |c| &mut c.status, || match source {
+            Source::Api(c) => c.status_days(&zones.iter().map(|r| r.id.clone()).collect::<Vec<_>>()),
+            Source::Cf(c) => c.status_days(account),
+        })
+    }
+
+    /// Read every Worker's bindings once. A failure is reported and nothing is kept, so it is retried.
+    fn bindings(&self, source: &Source, account: &str) -> Result<Arc<AllBindings>, String> {
+        self.part(account, |c| &mut c.bindings, || {
+            let workers = self.section(source, account, Kind::Workers).rows?;
+            let mut all = Vec::new();
+            for batch in workers.chunks(WORKERS_AT_ONCE) {
+                std::thread::scope(|s| {
+                    let asked: Vec<_> = batch.iter().map(|w| (w, s.spawn(move || source.bindings(account, &w.title)))).collect();
+                    for (w, answer) in asked {
+                        let list = answer.join().unwrap_or_else(|_| Err(tr!("internal error", "lỗi nội bộ")))?;
+                        all.push((w.title.clone(), list));
+                    }
+                    Ok::<(), String>(())
+                })?;
+            }
+            Ok(Arc::new(all))
+        })
+    }
+
+    /// Both directions of one resource's connections, with ids turned into names.
+    fn links(&self, source: &Source, account: &str, kind: Kind, row: &Row) -> Result<Vec<(String, String)>, String> {
+        if matches!(kind, Kind::Zones | Kind::Pages | Kind::Tunnels) {
+            return Ok(Vec::new());
+        }
+        let all = self.bindings(source, account)?;
+        if kind != Kind::Workers {
+            return Ok(dashboard::used_by(kind, row, &all));
+        }
+        let own = all.iter().find(|w| w.0 == row.title).map_or(&[][..], |w| w.1.as_slice());
+        // Only the lists this Worker's bindings point into are asked for.
+        let mut names = HashMap::new();
+        for (wanted, kind) in [("d1", Kind::D1), ("kv_namespace", Kind::Kv), ("durable_object_namespace", Kind::DurableObjects)] {
+            if own.iter().any(|b| b.kind == wanted) {
+                let rows = self.section(source, account, kind).rows.unwrap_or_default();
+                names.extend(rows.into_iter().map(|r| ((kind, r.id), r.title)));
+            }
+        }
+        Ok(dashboard::uses(&row.title, &all, |kind, id| names.get(&(kind, id.to_string())).cloned()))
     }
 
     fn rankings(&self, source: &Source, account: &str, kind: Kind, rows: &[Row]) -> Result<Vec<Ranking>, String> {
@@ -450,6 +520,16 @@ impl Cloud {
             }
             None => Vec::new(),
         };
+        let links = self.links(&source, &account, kind, &row).unwrap_or_else(|e| {
+            errors.push(e);
+            Vec::new()
+        });
+        if kind == Kind::Zones {
+            // The cache holds every listed domain, so ask for all of them.
+            let zones = self.cache().sections.get(&Kind::Zones).cloned().unwrap_or_default();
+            let status = self.status(&source, &account, &zones);
+            charts.extend(dashboard::status_charts(&status, std::slice::from_ref(&row), Some(&row.id)));
+        }
         let records = match kind {
             Kind::Zones => self.dns(&row.id).unwrap_or_else(|e| {
                 errors.push(e);
@@ -459,7 +539,7 @@ impl Cloud {
         };
         let mut fields: Vec<(String, String)> = extra;
         fields.extend(info.iter().filter_map(|(k, v)| dashboard::field(k, v)));
-        Ok(Detail { fields, charts, records, queries, errors })
+        Ok(Detail { fields, charts, records, queries, links, errors })
     }
 
     pub fn dns(&self, zone: &str) -> Result<Vec<Row>, String> {

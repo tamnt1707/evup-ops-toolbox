@@ -110,7 +110,8 @@ fn show(ui: &AppWindow, page: Option<Page>) {
         }
         Some(s) => {
             let compared = dashboard::tab_charts(s.kind, s.rows.as_deref().unwrap_or(&[]), &page.rankings);
-            let own: Vec<CloudChart> = charts.into_iter().filter(|c| c.service == s.kind).chain(compared).map(chart_model).collect();
+            let codes = page.status.as_ref().map(|d| dashboard::status_charts(d, s.rows.as_deref().unwrap_or(&[]), None)).unwrap_or_default();
+            let own: Vec<CloudChart> = charts.into_iter().filter(|c| c.service == s.kind).chain(codes).chain(compared).map(chart_model).collect();
             let (title, error, list) = match s.rows {
                 Ok(list) => (format!("{}  ·  {}", s.kind.title(), list.len()), String::new(), list),
                 Err(e) => (s.kind.title().to_string(), e, Vec::new()),
@@ -293,6 +294,8 @@ pub fn wire(ui: &AppWindow) {
         g.set_detail_error("".into());
         g.set_detail_fields(rows(Vec::new()));
         g.set_detail_records(rows(Vec::new()));
+        g.set_detail_links(rows(Vec::new()));
+        g.set_detail_links_title(if kind == Kind::Workers { ops_core::tr!("Connected to", "Kết nối tới") } else { ops_core::tr!("Used by Workers", "Worker đang dùng") }.into());
         g.set_detail_queries(meters(Vec::new()));
         g.set_detail_charts(ModelRc::new(VecModel::from(Vec::<CloudChart>::new())));
         g.set_detail_busy(true);
@@ -313,6 +316,8 @@ pub fn wire(ui: &AppWindow) {
                         g.set_detail_fields(ModelRc::new(VecModel::from(fields)));
                         g.set_detail_charts(ModelRc::new(VecModel::from(d.charts.into_iter().map(chart_model).collect::<Vec<_>>())));
                         g.set_detail_records(rows(d.records));
+                        let links: Vec<CloudRow> = d.links.into_iter().map(|(k, v)| CloudRow { id: "".into(), title: k.into(), detail: v.into() }).collect();
+                        g.set_detail_links(ModelRc::new(VecModel::from(links)));
                         g.set_detail_queries(meters(d.queries));
                         g.set_detail_error(d.errors.join("\n").into());
                     }

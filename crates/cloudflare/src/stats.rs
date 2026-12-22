@@ -77,7 +77,8 @@ pub(crate) fn date(days: u64) -> String {
 }
 
 /// The last `DAYS` days, oldest first, ending today (UTC).
-pub(crate) fn window() -> Vec<String> {
+/// The dates the statistics cover, oldest first.
+pub fn window() -> Vec<String> {
     let today = SystemTime::now().duration_since(UNIX_EPOCH).map(|d| d.as_secs() / 86_400).unwrap_or(0);
     (0..DAYS).rev().map(|i| date(today.saturating_sub(i))).collect()
 }

@@ -1,5 +1,5 @@
 //! Turns Cloudflare statistics into what the charts draw: labels, formatted values and bar ratios.
-use ops_cloudflare::{Day, Health, Kind, Query, Ranking, Row, Limit, Metric, Plan, PlanUsage, Series, Stats, Usage};
+use ops_cloudflare::{Day, Health, Kind, Query, Ranking, Row, Limit, Metric, Plan, PlanUsage, Series, Stats, Usage, Binding, StatusDay};
 use ops_core::tr;
 
 const TOP: usize = 6;
@@ -492,6 +492,98 @@ pub fn tab_charts(kind: Kind, rows: &[Row], rankings: &Result<Vec<Ranking>, Stri
     out
 }
 
+/// Response codes of the listed domains, or of one of them.
+pub fn status_charts(days: &Result<Vec<StatusDay>, String>, zones: &[Row], only: Option<&str>) -> Vec<Chart> {
+    let title = tr!("Response codes, 7 days", "Mã phản hồi, 7 ngày");
+    let days = match days {
+        Ok(d) => d,
+        Err(e) => return vec![Chart { error: e.clone(), ..Chart::new(Kind::Zones, title, Shape::Stack, Vec::new()) }],
+    };
+    let wanted = |zone: &str| only.map_or_else(|| zones.iter().any(|z| z.id == zone), |id| id == zone);
+    let days: Vec<&StatusDay> = days.iter().filter(|d| wanted(&d.zone)).collect();
+    let total = |class: u8| days.iter().filter(|d| d.class == class).map(|d| d.requests).sum::<u64>();
+    let classes = [
+        (2, tr!("2xx success", "2xx thành công"), GOOD),
+        (3, tr!("3xx redirect", "3xx chuyển hướng"), OTHER),
+        (4, tr!("4xx client error", "4xx lỗi phía gọi"), WARN),
+        (5, tr!("5xx server error", "5xx lỗi máy chủ"), BAD),
+        (1, tr!("1xx upgrade", "1xx nâng cấp kết nối"), 0),
+    ];
+    let parts: Vec<(String, u64, i32)> = classes.into_iter().map(|(class, label, slot)| (label, total(class), slot)).filter(|p| p.1 > 0).collect();
+    let mut out = vec![Chart::whole(Kind::Zones, title, Shape::Stack, parts, compact)];
+
+    // Every day of the week has a column, with or without errors.
+    let failed: Vec<(String, u64)> = ops_cloudflare::window()
+        .iter()
+        .map(|date| (short_day(date), days.iter().filter(|d| d.class == 5 && &d.date == date).map(|d| d.requests).sum()))
+        .collect();
+    let errors = Chart::new(Kind::Zones, tr!("Server errors (5xx) per day", "Lỗi máy chủ (5xx) mỗi ngày"), Shape::Columns, bars(failed, compact));
+    out.push(Chart { bad: true, ..errors });
+
+    if only.is_none() && zones.len() > 1 {
+        for (class, title) in [(5, tr!("5xx by domain", "5xx theo domain")), (4, tr!("4xx by domain", "4xx theo domain"))] {
+            let mut by: Vec<(String, u64)> = zones
+                .iter()
+                .map(|z| (z.title.clone(), days.iter().filter(|d| d.class == class && d.zone == z.id).map(|d| d.requests).sum()))
+                .filter(|z: &(String, u64)| z.1 > 0)
+                .collect();
+            by.sort_by(|a, b| b.1.cmp(&a.1));
+            by.truncate(TOP);
+            out.push(Chart { bad: class == 5, ..Chart::new(Kind::Zones, title, Shape::Bars, bars(by, compact)) });
+        }
+    }
+    out
+}
+
+/// What the Worker `script` uses, then who calls it: (name, what is behind it).
+/// `title` turns a target id into the resource's name.
+pub fn uses(script: &str, all: &[(String, Vec<Binding>)], title: impl Fn(Kind, &str) -> Option<String>) -> Vec<(String, String)> {
+    let mut out = Vec::new();
+    let own = all.iter().find(|w| w.0 == script);
+    for b in own.into_iter().flat_map(|w| &w.1) {
+        let resource = |label: &str, kind: Option<Kind>| {
+            let known = kind.and_then(|k| title(k, &b.target));
+            let target = known.unwrap_or_else(|| if b.class.is_empty() { b.target.clone() } else { b.class.clone() });
+            if target.is_empty() { label.to_string() } else { format!("{label}  ·  {target}") }
+        };
+        let what = match b.kind.as_str() {
+            "d1" => resource("D1", Some(Kind::D1)),
+            "kv_namespace" => resource("KV", Some(Kind::Kv)),
+            "r2_bucket" => resource("R2", None),
+            "queue" => resource("Queue", None),
+            "durable_object_namespace" => resource("Durable Object", Some(Kind::DurableObjects)),
+            "service" => resource("Worker", None),
+            "secret_text" | "secret_key" => "Secret".to_string(),
+            "plain_text" | "json" => tr!("Variable", "Biến"),
+            other => other.to_string(),
+        };
+        out.push((b.name.clone(), what));
+    }
+    // Resources first, then variables and secrets.
+    out.sort_by_key(|(name, what)| (what == "Secret", !what.contains('·'), name.clone()));
+    for (caller, bindings) in all {
+        for b in bindings.iter().filter(|b| b.kind == "service" && b.target == script && caller != script) {
+            out.push((caller.clone(), tr!("calls this Worker as {}", "gọi Worker này qua {}", b.name)));
+        }
+    }
+    out
+}
+
+/// The Workers bound to one resource: (Worker, the name it uses).
+pub fn used_by(kind: Kind, row: &Row, all: &[(String, Vec<Binding>)]) -> Vec<(String, String)> {
+    let (wanted, target) = match kind {
+        Kind::D1 => ("d1", &row.id),
+        Kind::Kv => ("kv_namespace", &row.id),
+        Kind::DurableObjects => ("durable_object_namespace", &row.id),
+        Kind::R2 => ("r2_bucket", &row.title),
+        Kind::Queues => ("queue", &row.title),
+        _ => return Vec::new(),
+    };
+    all.iter()
+        .flat_map(|(worker, list)| list.iter().filter(move |b| b.kind == wanted && &b.target == target).map(move |b| (worker.clone(), b.name.clone())))
+        .collect()
+}
+
 /// A raw field as a readable label and value; `None` for fields that only add noise.
 pub fn field(key: &str, value: &str) -> Option<(String, String)> {
     if key.starts_with("plan.") && !["plan.name", "plan.price", "plan.currency", "plan.frequency"].contains(&key) {
@@ -590,6 +682,37 @@ mod tests {
         let (line, area) = curve(&bars(vec![("a".into(), 5), ("b".into(), 10)], compact));
         assert_eq!(line, "M 25.00 50.00 L 75.00 0.00");
         assert_eq!(area, "M 25.00 50.00 L 75.00 0.00 L 75.00 100 L 25.00 100 Z");
+    }
+
+    fn bound(kind: &str, name: &str, target: &str) -> Binding {
+        Binding { kind: kind.into(), name: name.into(), target: target.into(), class: String::new() }
+    }
+
+    #[test]
+    fn links_read_in_both_directions() {
+        let all = vec![
+            ("api".to_string(), vec![bound("secret_text", "KEY", ""), bound("d1", "DB", "d1-id")]),
+            ("web".to_string(), vec![bound("service", "API", "api"), bound("d1", "DATA", "d1-id")]),
+        ];
+        let title = |_: Kind, id: &str| (id == "d1-id").then(|| "main-db".to_string());
+        assert_eq!(
+            uses("api", &all, title),
+            [("DB".to_string(), "D1  ·  main-db".to_string()), ("KEY".to_string(), "Secret".to_string()), ("web".to_string(), "calls this Worker as API".to_string())]
+        );
+        let row = Row { id: "d1-id".into(), title: "main-db".into(), detail: String::new(), info: Vec::new() };
+        assert_eq!(used_by(Kind::D1, &row, &all), [("api".to_string(), "DB".to_string()), ("web".to_string(), "DATA".to_string())]);
+        assert!(used_by(Kind::Zones, &row, &all).is_empty());
+    }
+
+    #[test]
+    fn status_codes_count_only_listed_domains() {
+        let zone = Row { id: "z1".into(), title: "a.example".into(), detail: String::new(), info: Vec::new() };
+        let date = ops_cloudflare::window().pop().unwrap();
+        let day = |zone: &str, class, requests| StatusDay { zone: zone.into(), date: date.clone(), class, requests };
+        let c = status_charts(&Ok(vec![day("z1", 2, 9), day("z1", 5, 1), day("other", 5, 50)]), &[zone], None);
+        assert_eq!(c.len(), 2);
+        assert_eq!(c[0].bars.iter().map(|b| (b.slot, b.share)).collect::<Vec<_>>(), [(GOOD, 0.9), (BAD, 0.1)]);
+        assert_eq!((c[1].bars.len(), c[1].bars.last().unwrap().value.as_str()), (7, "1"));
     }
 
     #[test]

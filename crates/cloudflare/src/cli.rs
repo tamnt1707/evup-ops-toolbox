@@ -260,6 +260,15 @@ impl Cf {
         Ok(info(&json_in(&out.stdout).ok_or_else(|| tr!("cf did not return JSON", "cf không trả về JSON"))?))
     }
 
+    /// One command's JSON answer.
+    pub(crate) fn json(&self, account: &str, args: &[&str]) -> Result<Value, String> {
+        let out = self.shell.run(&self.bin, args, LIST_TIMEOUT, Some(account), None)?;
+        if !out.status_ok {
+            return Err(last_line(&out.stderr));
+        }
+        json_in(&out.stdout).ok_or_else(|| tr!("cf did not return JSON", "cf không trả về JSON"))
+    }
+
     pub fn dns_records(&self, zone: &str) -> Result<Vec<Row>, String> {
         check_id(zone)?;
         Ok(self.list(&["dns", "records", "list", "--zone", zone], 100, None)?.iter().map(dns_row).collect())

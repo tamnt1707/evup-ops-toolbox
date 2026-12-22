@@ -6,6 +6,12 @@ All notable changes to this project are written here. The format follows
 
 ## [Unreleased]
 
+### Added
+
+- Cloudflare Workers: the databases, namespaces, buckets, Durable Objects and Workers each one is bound to, and the names of its variables and secrets (never their values).
+- Cloudflare D1, KV, R2, Queues and Durable Objects: which Workers use a resource.
+- Cloudflare domains: response codes (2xx to 5xx) and server errors per day, for all domains and for each one.
+
 ## [0.4.0] - 2026-12-18
 
 ### Added

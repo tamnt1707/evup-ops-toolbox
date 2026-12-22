@@ -82,6 +82,8 @@ export global CloudForm {
     in-out property <[CloudRow]> detail-fields; // title = label, detail = value
     in-out property <[CloudChart]> detail-charts;
     in-out property <[CloudMeter]> detail-queries; // label = SQL, value = cost
+    in-out property <[CloudRow]> detail-links; // title = name, detail = what is behind it
+    in-out property <string> detail-links-title;
     in-out property <[CloudRow]> detail-records; // DNS records of a domain
 
     callback load();
