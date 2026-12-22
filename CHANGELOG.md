@@ -6,6 +6,8 @@ All notable changes to this project are written here. The format follows
 
 ## [Unreleased]
 
+## [0.5.0] - 2026-12-22
+
 ### Added
 
 - An MCP server, `ops-toolbox-mcp`, so coding agents can read what the app reads: Cloudflare (including Worker logs and stack traces, with secrets masked), AWS profiles, Kubernetes contexts and tunnels. It changes nothing.
