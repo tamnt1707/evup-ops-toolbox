@@ -321,6 +321,17 @@ impl Client {
     }
 }
 
+/// Cloudflare has nothing to answer with here, however often it is asked: the dataset or the
+/// command does not exist for this way of connecting.
+pub fn unsupported(error: &str) -> bool {
+    ["unable to evaluate your query", "use dataset introspection", "Unknown command", "Unknown argument"].iter().any(|m| error.contains(m))
+}
+
+/// The login is not allowed to read this.
+pub fn denied(error: &str) -> bool {
+    ["lacks the permission", "thiếu quyền", "Authentication error", "not authorized", "Forbidden", "status code: 403", "Status code: 403"].iter().any(|m| error.contains(m))
+}
+
 /// A resource id or name that is safe to put in a URL path or a SQL string.
 pub(crate) fn checked(id: &str) -> Result<&str, String> {
     let ok = !id.is_empty() && !id.contains("..") && id.chars().all(|c| c.is_ascii_alphanumeric() || "-_.".contains(c));

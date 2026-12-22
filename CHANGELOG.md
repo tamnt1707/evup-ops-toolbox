@@ -14,6 +14,10 @@ All notable changes to this project are written here. The format follows
 - Cloudflare domains: days left on the certificate in the list, the certificates in the details, and the requests blocked or challenged by security rules, with the most targeted paths.
 - MCP: `range` (24h, 7d, 30d), deployments, certificates and security events.
 
+### Fixed
+
+- Parts the connection cannot read are no longer shown as errors: KV storage size over `cf` (Cloudflare answers 503), and, with a command line login, anything it has no permission for. With Wrangler there is no Logs tab.
+
 ### Known limits
 
 - Over 30 days, `cf`'s analytics can start later than the period; the days before show as 0.

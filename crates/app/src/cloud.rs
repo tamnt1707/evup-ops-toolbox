@@ -1,12 +1,18 @@
 //! Cloudflare page: token in the Keychain + API reads. Every function blocks; call from a background thread.
 use ops_core::tr;
-use ops_cloudflare::{login_shell_path, valid_token, Account, Cf, Client, Day, Kind, Row, Section, Shell, Stats, SystemStore, TokenStore, Tool, Workers, API_BASE, PlanUsage, Health, LogQuery, Query, Ranking, Binding, StatusDay, Span, SecurityEvent, Certificate, Deployment};
+use ops_cloudflare::{login_shell_path, valid_token, Account, Cf, Client, Day, Kind, Row, Section, Shell, Stats, SystemStore, TokenStore, Tool, Workers, API_BASE, PlanUsage, Health, LogQuery, Query, Ranking, Binding, StatusDay, Span, SecurityEvent, Certificate, Deployment, denied, unsupported};
 use ops_core::OnLine;
 use crate::dashboard::{self, Chart, Meter};
 use crate::records;
 use std::collections::{BTreeMap, HashMap};
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex, OnceLock};
+
+/// Whether a failed optional part is left out of sight instead of reported. A command line login
+/// cannot be given more permissions; a token can, so it is told which one.
+fn hidden(auth: Auth, error: &str) -> bool {
+    unsupported(error) || (matches!(auth, Auth::Cli(_)) && denied(error))
+}
 
 /// How the app authenticates to Cloudflare.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -384,7 +390,18 @@ impl Cloud {
             Some(Section { kind: Kind::Zones, rows: Ok(rows) }) if !rows.is_empty() => Some(self.security(&source, &id, rows)),
             _ => None,
         };
-        Ok(Some(Page { security, status, rankings, auth: self.auth(), accounts, account_id: id, tab, section, stats, plan }))
+        let auth = self.auth();
+        let worth_showing = |e: &String| !hidden(auth, e);
+        let rankings = rankings.or_else(|e| if worth_showing(&e) { Err(e) } else { Ok(Vec::new()) });
+        let status = status.filter(|r| r.as_ref().err().is_none_or(worth_showing));
+        let security = security.filter(|r| r.as_ref().err().is_none_or(worth_showing));
+        let plan = plan.filter(|r| r.as_ref().err().is_none_or(worth_showing)).map(|r| {
+            r.map(|mut p| {
+                p.errors.retain(worth_showing);
+                p
+            })
+        });
+        Ok(Some(Page { security, status, rankings, auth, accounts, account_id: id, tab, section, stats, plan }))
     }
 
     fn accounts_of(&self, source: &Source) -> Result<Vec<Account>, String> {
@@ -662,6 +679,9 @@ impl Cloud {
         };
         let mut fields: Vec<(String, String)> = extra;
         fields.extend(info.iter().filter_map(|(k, v)| dashboard::field(k, v)));
+        let auth = self.auth();
+        errors.retain(|e| !hidden(auth, e));
+        charts.retain(|c| c.error.is_empty() || !hidden(auth, &c.error));
         Ok(Detail { fields, charts, records, queries, links, deployments, certificates, errors })
     }
 
@@ -803,6 +823,35 @@ esac"#;
         let worker = c.detail(Kind::Workers, "x", Span::Week).unwrap();
         assert_eq!(worker.deployments[0].versions, [("01234567".to_string(), 100)]);
         assert_eq!(c.worker_names("a1").unwrap(), ["api"]);
+    }
+
+    #[test]
+    fn what_the_login_cannot_read_is_left_out_and_real_failures_are_not() {
+        use std::os::unix::fs::PermissionsExt;
+        let d = tempfile::tempdir().unwrap();
+        let c = Cloud::with_parts(Arc::new(Mem::default()), "http://127.0.0.1:1", d.path().join("auth"), shell(&d));
+        let cf = d.path().join("cf");
+        let script = r#"#!/bin/sh
+fail() { echo "│ $1" >&2; exit 1; }
+case "$*" in
+  "auth whoami") echo '{"authenticated":true,"accounts":[{"id":"a1","name":"Me"}]}';;
+  "kv namespaces list"*) echo '[{"id":"ns1","title":"sessions"}]';;
+  *states.kvStorage*) fail 'Status code: 503 Body: "Sorry, we were unable to evaluate your query."';;
+  "workers list"*) echo '[{"id":"x","name":"api"}]';;
+  "workers deployments"*) fail 'Authentication error';;
+  *quantileExactWeighted*) fail '500 something broke';;
+  analytics*) echo '{"data":[]}';;
+  *) echo '[]';;
+esac"#;
+        std::fs::write(&cf, script).unwrap();
+        std::fs::set_permissions(&cf, std::fs::Permissions::from_mode(0o755)).unwrap();
+        c.connect(Tool::Cf, Arc::new(|_| {})).unwrap();
+        c.load("a1", Some(Kind::Kv), Span::Week).unwrap();
+        assert_eq!(c.detail(Kind::Kv, "ns1", Span::Week).unwrap().errors, Vec::<String>::new());
+        c.load("a1", Some(Kind::Workers), Span::Week).unwrap();
+        let errors = c.detail(Kind::Workers, "x", Span::Week).unwrap().errors;
+        assert!(errors.len() == 1 && errors[0].contains("something broke"), "{errors:?}");
+        assert!(!hidden(Auth::Token, "The token lacks the permission X"), "a token can be given it");
     }
 
     #[test]

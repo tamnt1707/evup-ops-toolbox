@@ -179,6 +179,9 @@ fn show(ui: &AppWindow, page: Option<Page>) {
     g.set_accounts(ModelRc::new(VecModel::from(names)));
     g.set_account_index(index as i32);
     g.set_auth(page.auth.name().into());
+    if page.auth.name() == "wrangler" && g.get_tab() < 0 {
+        g.set_tab(0);
+    }
     let span = span_of(&g);
     let charts = dashboard::charts(&page.stats, span);
     match page.section {

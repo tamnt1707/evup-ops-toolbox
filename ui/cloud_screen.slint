@@ -203,7 +203,7 @@ export component CloudScreen inherits Rectangle {
                     alignment: start;
                     spacing: 2px;
                     Tab { text: @tr("Overview"); active: CloudForm.tab == 0; clicked => { CloudForm.tab = 0; CloudForm.open-tab(); } }
-                    Tab { text: @tr("Logs"); active: CloudForm.tab == -1; clicked => { CloudForm.tab = -1; CloudForm.open-tab(); } }
+                    if CloudForm.auth != "wrangler": Tab { text: @tr("Logs"); active: CloudForm.tab == -1; clicked => { CloudForm.tab = -1; CloudForm.open-tab(); } }
                     for s[i] in CloudForm.sections: Tab { text: s.name; active: CloudForm.tab == i + 1; clicked => { CloudForm.tab = i + 1; CloudForm.open-tab(); } }
                 }
                 Rectangle { height: 1px; background: Theme.border; }
@@ -316,7 +316,7 @@ export component CloudScreen inherits Rectangle {
                                 Text { text: f.detail; font-size: 12px; color: Theme.text; wrap: word-wrap; horizontal-stretch: 1; }
                             }
                         }
-                        if CloudForm.detail-worker != "": HorizontalLayout {
+                        if CloudForm.detail-worker != "" && CloudForm.auth != "wrangler": HorizontalLayout {
                             alignment: start;
                             Btn { text: @tr("View logs"); clicked => { CloudForm.view-logs(CloudForm.detail-worker); } }
                         }
