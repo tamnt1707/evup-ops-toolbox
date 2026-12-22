@@ -1,8 +1,9 @@
 //! Cloudflare page: token in the Keychain + API reads. Every function blocks; call from a background thread.
 use ops_core::tr;
-use ops_cloudflare::{login_shell_path, valid_token, Account, Cf, Client, Day, Kind, Row, Section, Shell, Stats, SystemStore, TokenStore, Tool, Workers, API_BASE, PlanUsage, Health, LogQuery, Query, Ranking, Binding, StatusDay};
+use ops_cloudflare::{login_shell_path, valid_token, Account, Cf, Client, Day, Kind, Row, Section, Shell, Stats, SystemStore, TokenStore, Tool, Workers, API_BASE, PlanUsage, Health, LogQuery, Query, Ranking, Binding, StatusDay, Span, SecurityEvent, Certificate, Deployment};
 use ops_core::OnLine;
 use crate::dashboard::{self, Chart, Meter};
+use crate::records;
 use std::collections::{BTreeMap, HashMap};
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex, OnceLock};
@@ -47,6 +48,8 @@ pub struct Page {
     pub rankings: Result<Vec<Ranking>, String>,
     /// Response codes, on the domain tab.
     pub status: Option<Result<Vec<StatusDay>, String>>,
+    /// Requests the security rules acted on, on the domain tab.
+    pub security: Option<Result<Vec<SecurityEvent>, String>>,
     /// Plan and quotas, on the overview.
     pub plan: Option<Result<PlanUsage, String>>,
 }
@@ -57,13 +60,26 @@ struct Cache {
     account: String,
     accounts: Option<Vec<Account>>,
     sections: HashMap<Kind, Vec<Row>>,
+    plan: Option<PlanUsage>,
+    /// Statistics, kept per period so switching back is instant.
+    spans: HashMap<Span, Figures>,
+    bindings: Option<Arc<AllBindings>>,
+}
+
+#[derive(Default)]
+struct Figures {
     workers: Option<Workers>,
     traffic: Option<Vec<Day>>,
     storage: Option<Vec<(String, u64)>>,
-    plan: Option<PlanUsage>,
     rankings: HashMap<Kind, Vec<Ranking>>,
     status: Option<Vec<StatusDay>>,
-    bindings: Option<Arc<AllBindings>>,
+    security: Option<Vec<SecurityEvent>>,
+}
+
+impl Cache {
+    fn of(&mut self, span: Span) -> &mut Figures {
+        self.spans.entry(span).or_default()
+    }
 }
 
 /// (Worker, what it is bound to), for every Worker of the account.
@@ -79,6 +95,10 @@ pub struct Detail {
     pub records: Vec<Row>,
     /// Heaviest queries of a database.
     pub queries: Vec<Meter>,
+    /// A Worker's latest deployments, newest first.
+    pub deployments: Vec<Deployment>,
+    /// A domain's certificates, the first to expire first.
+    pub certificates: Vec<Certificate>,
     /// What a Worker uses, or which Workers use a resource: (name, detail).
     pub links: Vec<(String, String)>,
     /// Parts that could not be read.
@@ -116,6 +136,49 @@ impl Source {
         match self {
             Source::Api(c) => c.bindings(account, script),
             Source::Cf(c) => c.bindings(account, script),
+        }
+    }
+
+    fn span(&self) -> Span {
+        match self {
+            Source::Api(c) => c.span(),
+            Source::Cf(c) => c.span,
+        }
+    }
+
+    fn over(self, span: Span) -> Source {
+        match self {
+            Source::Api(c) => Source::Api(c.over(span)),
+            Source::Cf(c) => Source::Cf(Cf { span, ..c }),
+        }
+    }
+
+    fn certificates(&self, account: &str, zone: &str) -> Result<Vec<Certificate>, String> {
+        match self {
+            Source::Api(c) => c.certificates(zone),
+            Source::Cf(c) => c.certificates(account, zone),
+        }
+    }
+
+    fn deployments(&self, account: &str, script: &str) -> Result<Vec<Deployment>, String> {
+        match self {
+            Source::Api(c) => c.deployments(account, script),
+            Source::Cf(c) => c.deployments(account, script),
+        }
+    }
+
+    /// Say on each domain's row how long its certificate still has. One that cannot be read stays as listed.
+    fn add_expiry(&self, account: &str, rows: &mut [Row]) {
+        for batch in rows.chunks_mut(D1_AT_ONCE) {
+            std::thread::scope(|s| {
+                for row in batch {
+                    s.spawn(move || {
+                        let Ok(packs) = self.certificates(account, &row.id) else { return };
+                        let Some(first) = packs.iter().find(|p| p.status == "active") else { return };
+                        row.detail = format!("{}  ·  {}", row.detail, records::expiry(first.days_left));
+                    });
+                }
+            });
         }
     }
 
@@ -261,7 +324,7 @@ impl Cloud {
                 let bin = shell.find(tool.name()).ok_or_else(|| tr!("{} is not installed", "Chưa cài {}", tool.name()))?;
                 Ok(Some(match tool {
                     Tool::Wrangler => api(shell.wrangler_token(&bin)?),
-                    Tool::Cf => Source::Cf(Cf { shell: shell.clone(), bin }),
+                    Tool::Cf => Source::Cf(Cf { shell: shell.clone(), bin, span: Span::default() }),
                 }))
             }
         }
@@ -269,8 +332,9 @@ impl Cloud {
 
     /// Fetch what one tab needs, and nothing else. An empty or unknown `account` falls back to the first one.
     /// `None` = nothing to connect with yet.
-    pub fn load(&self, account: &str, tab: Option<Kind>) -> Result<Option<Page>, String> {
+    pub fn load(&self, account: &str, tab: Option<Kind>, span: Span) -> Result<Option<Page>, String> {
         let Some(source) = self.source()? else { return Ok(None) };
+        let source = source.over(span);
         let accounts = self.accounts_of(&source)?;
         let id = accounts
             .iter()
@@ -316,7 +380,11 @@ impl Cloud {
             Some(Section { kind: Kind::Zones, rows: Ok(rows) }) if !rows.is_empty() => Some(self.status(&source, &id, rows)),
             _ => None,
         };
-        Ok(Some(Page { status, rankings, auth: self.auth(), accounts, account_id: id, tab, section, stats, plan }))
+        let security = match &section {
+            Some(Section { kind: Kind::Zones, rows: Ok(rows) }) if !rows.is_empty() => Some(self.security(&source, &id, rows)),
+            _ => None,
+        };
+        Ok(Some(Page { security, status, rankings, auth: self.auth(), accounts, account_id: id, tab, section, stats, plan }))
     }
 
     fn accounts_of(&self, source: &Source) -> Result<Vec<Account>, String> {
@@ -341,6 +409,18 @@ impl Cloud {
         self.accounts_of(&self.connected()?)
     }
 
+    /// Names of one account's Workers, to choose whose logs to read.
+    pub fn worker_names(&self, account: &str) -> Result<Vec<String>, String> {
+        let source = self.connected()?;
+        {
+            let mut c = self.cache();
+            if c.account != account {
+                *c = Cache { account: account.to_string(), accounts: c.accounts.take(), ..Cache::default() };
+            }
+        }
+        Ok(self.section(&source, account, Kind::Workers).rows?.into_iter().map(|r| r.title).collect())
+    }
+
     /// Recent log events of one account's Workers, secrets masked.
     pub fn logs(&self, account: &str, query: &LogQuery) -> Result<Vec<serde_json::Value>, String> {
         match self.connected()? {
@@ -360,6 +440,9 @@ impl Cloud {
         if let (Kind::D1, Ok(rows)) = (kind, &mut section.rows) {
             source.add_d1_sizes(account, rows);
         }
+        if let (Kind::Zones, Ok(rows)) = (kind, &mut section.rows) {
+            source.add_expiry(account, rows);
+        }
         if let Ok(rows) = &section.rows {
             let mut c = self.cache();
             if c.account == account {
@@ -370,7 +453,7 @@ impl Cloud {
     }
 
     fn workers(&self, source: &Source, account: &str) -> Result<Workers, String> {
-        self.part(account, |c| &mut c.workers, || match source {
+        self.part(account, |c| &mut c.of(source.span()).workers, || match source {
             Source::Api(c) => c.workers_stats(account),
             Source::Cf(c) => c.workers_stats(account),
         })
@@ -378,7 +461,7 @@ impl Cloud {
 
     /// The API needs the zone ids; `cf` asks for the whole account.
     fn traffic(&self, source: &Source, account: &str) -> Result<Vec<Day>, String> {
-        self.part(account, |c| &mut c.traffic, || match source {
+        self.part(account, |c| &mut c.of(source.span()).traffic, || match source {
             Source::Api(c) => {
                 let zones = self.section(source, account, Kind::Zones).rows?;
                 c.traffic_stats(&zones.into_iter().map(|r| r.id).collect::<Vec<_>>())
@@ -388,7 +471,7 @@ impl Cloud {
     }
 
     fn storage(&self, source: &Source, account: &str) -> Result<Vec<(String, u64)>, String> {
-        self.part(account, |c| &mut c.storage, || match source {
+        self.part(account, |c| &mut c.of(source.span()).storage, || match source {
             Source::Api(c) => c.storage_stats(account),
             Source::Cf(c) => c.storage_stats(account),
         })
@@ -402,9 +485,16 @@ impl Cloud {
     }
 
     fn status(&self, source: &Source, account: &str, zones: &[Row]) -> Result<Vec<StatusDay>, String> {
-        self.part(account, |c| &mut c.status, || match source {
+        self.part(account, |c| &mut c.of(source.span()).status, || match source {
             Source::Api(c) => c.status_days(&zones.iter().map(|r| r.id.clone()).collect::<Vec<_>>()),
             Source::Cf(c) => c.status_days(account),
+        })
+    }
+
+    fn security(&self, source: &Source, account: &str, zones: &[Row]) -> Result<Vec<SecurityEvent>, String> {
+        self.part(account, |c| &mut c.of(source.span()).security, || match source {
+            Source::Api(c) => c.security(&zones.iter().map(|r| r.id.clone()).collect::<Vec<_>>()),
+            Source::Cf(c) => c.security(account),
         })
     }
 
@@ -449,7 +539,7 @@ impl Cloud {
     }
 
     fn rankings(&self, source: &Source, account: &str, kind: Kind, rows: &[Row]) -> Result<Vec<Ranking>, String> {
-        let hit = self.cache().rankings.get(&kind).cloned();
+        let hit = self.cache().of(source.span()).rankings.get(&kind).cloned();
         if let Some(v) = hit {
             return Ok(v);
         }
@@ -459,7 +549,7 @@ impl Cloud {
         }?;
         let mut c = self.cache();
         if c.account == account {
-            c.rankings.insert(kind, v.clone());
+            c.of(source.span()).rankings.insert(kind, v.clone());
         }
         Ok(v)
     }
@@ -483,14 +573,14 @@ impl Cloud {
     }
 
     /// One resource of a tab already loaded. Each part fails on its own.
-    pub fn detail(&self, kind: Kind, id: &str) -> Result<Detail, String> {
+    pub fn detail(&self, kind: Kind, id: &str, span: Span) -> Result<Detail, String> {
         let (account, row) = {
             let c = self.cache();
             let row = c.sections.get(&kind).and_then(|rows| rows.iter().find(|r| r.id == id)).cloned();
             (c.account.clone(), row)
         };
         let row = row.ok_or_else(|| tr!("Refresh the list and try again", "Hãy làm mới danh sách rồi thử lại"))?;
-        let source = self.source()?.ok_or_else(|| tr!("No token yet", "Chưa có token"))?;
+        let source = self.source()?.ok_or_else(|| tr!("No token yet", "Chưa có token"))?.over(span);
         // Workers and buckets are addressed by name, everything else by id.
         let key = if matches!(kind, Kind::Workers | Kind::R2) { row.title.as_str() } else { row.id.as_str() };
 
@@ -519,7 +609,7 @@ impl Cloud {
         let mut charts = Vec::new();
         match usage {
             Ok(u) => {
-                charts = dashboard::usage_charts(kind, &u);
+                charts = dashboard::usage_charts(kind, &u, span);
                 info.extend(u.levels.iter().map(|(k, v)| (k.to_string(), v.to_string())));
                 errors.extend(Some(u.warning).filter(|w| !w.is_empty()));
             }
@@ -551,8 +641,18 @@ impl Cloud {
             // The cache holds every listed domain, so ask for all of them.
             let zones = self.cache().sections.get(&Kind::Zones).cloned().unwrap_or_default();
             let status = self.status(&source, &account, &zones);
-            charts.extend(dashboard::status_charts(&status, std::slice::from_ref(&row), Some(&row.id)));
+            charts.extend(dashboard::status_charts(&status, std::slice::from_ref(&row), Some(&row.id), span));
+            let security = self.security(&source, &account, &zones);
+            charts.extend(dashboard::security_charts(&security, std::slice::from_ref(&row), Some(&row.id), span));
         }
+        let mut certificates = Vec::new();
+        let mut deployments = Vec::new();
+        let read = match kind {
+            Kind::Zones => source.certificates(&account, &row.id).map(|c| certificates = c),
+            Kind::Workers => source.deployments(&account, key).map(|d| deployments = d),
+            _ => Ok(()),
+        };
+        errors.extend(read.err());
         let records = match kind {
             Kind::Zones => self.dns(&row.id).unwrap_or_else(|e| {
                 errors.push(e);
@@ -562,7 +662,7 @@ impl Cloud {
         };
         let mut fields: Vec<(String, String)> = extra;
         fields.extend(info.iter().filter_map(|(k, v)| dashboard::field(k, v)));
-        Ok(Detail { fields, charts, records, queries, links, errors })
+        Ok(Detail { fields, charts, records, queries, links, deployments, certificates, errors })
     }
 
     pub fn dns(&self, zone: &str) -> Result<Vec<Row>, String> {
@@ -626,23 +726,23 @@ esac"#;
             let _ = std::fs::remove_file(d.path().join("calls"));
             v
         };
-        let o = c.load("", None).unwrap().unwrap();
+        let o = c.load("", None, Span::Week).unwrap().unwrap();
         assert_eq!((o.auth, o.account_id.as_str(), o.section), (Auth::Cli(Tool::Cf), "a1", None));
         assert_eq!(calls(), ["plan", "sql", "sql", "sql", "sql", "sql", "sql", "sql"]);
         // A service tab lists only that service, and reuses statistics already fetched.
-        assert!(c.load("a1", Some(Kind::D1)).unwrap().unwrap().section.is_some());
+        assert!(c.load("a1", Some(Kind::D1), Span::Week).unwrap().unwrap().section.is_some());
         assert_eq!(calls(), ["d1"]);
-        c.load("a1", Some(Kind::Workers)).unwrap();
+        c.load("a1", Some(Kind::Workers), Span::Week).unwrap();
         assert_eq!(calls(), ["workers"]);
-        c.load("a1", Some(Kind::D1)).unwrap();
+        c.load("a1", Some(Kind::D1), Span::Week).unwrap();
         assert!(calls().is_empty(), "cached");
-        assert!(c.detail(Kind::D1, "missing").unwrap_err().contains("Refresh"));
+        assert!(c.detail(Kind::D1, "missing", Span::Week).unwrap_err().contains("Refresh"));
         c.forget();
-        c.load("a1", Some(Kind::D1)).unwrap();
+        c.load("a1", Some(Kind::D1), Span::Week).unwrap();
         assert_eq!(calls(), ["d1"]);
         c.disconnect().unwrap();
         assert_eq!(c.auth(), Auth::Token);
-        assert_eq!(c.load("", None).unwrap(), None);
+        assert_eq!(c.load("", None, Span::Week).unwrap(), None);
     }
 
     /// cf's list says `num_tables: 0` for every database; only `get` has the real number.
@@ -662,10 +762,47 @@ esac"#;
         std::fs::write(&cf, script).unwrap();
         std::fs::set_permissions(&cf, std::fs::Permissions::from_mode(0o755)).unwrap();
         c.connect(Tool::Cf, Arc::new(|_| {})).unwrap();
-        let rows = c.load("a1", Some(Kind::D1)).unwrap().unwrap().section.unwrap().rows.unwrap();
+        let rows = c.load("a1", Some(Kind::D1), Span::Week).unwrap().unwrap().section.unwrap().rows.unwrap();
         assert_eq!(rows[0].detail, "6 tables  ·  84 KB  ·  created 2026-12-16");
         assert_eq!(rows[1].detail, "created 2026-11-18", "unknown is left out, never shown as 0");
         assert!(!rows[1].info.iter().any(|f| f.0 == "num_tables"), "{rows:?}");
+    }
+
+    #[test]
+    fn domain_and_worker_details_carry_certificates_security_and_deployments() {
+        use std::os::unix::fs::PermissionsExt;
+        let d = tempfile::tempdir().unwrap();
+        let c = Cloud::with_parts(Arc::new(Mem::default()), "http://127.0.0.1:1", d.path().join("auth"), shell(&d));
+        let cf = d.path().join("cf");
+        let today = Span::Day.labels().pop().unwrap().replace('T', " ");
+        let script = r#"#!/bin/sh
+case "$*" in
+  "auth whoami") echo '{"authenticated":true,"accounts":[{"id":"a1","name":"Me"}]}';;
+  "zones list"*) echo '[{"id":"z1","name":"a.dev","status":"active","plan":{"name":"Free"}}]';;
+  "ssl certificate-packs list --zone z1") echo '[{"type":"universal","status":"active","hosts":["a.dev"],"certificates":[{"expires_on":"2000-01-01T00:00:00Z"}]}]';;
+  *securityAction*) echo '{"data":[{"zoneTag":"z1","day":"TODAY:00:00","action":"block","path":"/wp-login.php","n":3}]}';;
+  "workers list"*) echo '[{"id":"x","name":"api"}]';;
+  "workers deployments list --script-name api") echo '{"deployments":[{"created_on":"2026-12-20T10:00:00Z","source":"wrangler","versions":[{"version_id":"0123456789","percentage":100}]}]}';;
+  analytics*) echo '{"data":[]}';;
+  *) echo '[]';;
+esac"#;
+        std::fs::write(&cf, script.replace("TODAY", &today)).unwrap();
+        std::fs::set_permissions(&cf, std::fs::Permissions::from_mode(0o755)).unwrap();
+        c.connect(Tool::Cf, Arc::new(|_| {})).unwrap();
+
+        let page = c.load("a1", Some(Kind::Zones), Span::Day).unwrap().unwrap();
+        let rows = page.section.unwrap().rows.unwrap();
+        assert!(rows[0].detail.ends_with("certificate expired"), "{}", rows[0].detail);
+        assert_eq!(page.security.unwrap().unwrap()[0].requests, 3);
+        let zone = c.detail(Kind::Zones, "z1", Span::Day).unwrap();
+        assert_eq!(zone.certificates.len(), 1);
+        let per_hour = zone.charts.iter().find(|c| c.title.starts_with("Security events")).unwrap();
+        assert_eq!((per_hour.bars.len(), per_hour.bars[23].value.as_str()), (24, "3"), "{per_hour:?}");
+
+        c.load("a1", Some(Kind::Workers), Span::Week).unwrap();
+        let worker = c.detail(Kind::Workers, "x", Span::Week).unwrap();
+        assert_eq!(worker.deployments[0].versions, [("01234567".to_string(), 100)]);
+        assert_eq!(c.worker_names("a1").unwrap(), ["api"]);
     }
 
     #[test]
@@ -674,7 +811,7 @@ esac"#;
         // Nothing listens on port 1: a network call would surface as an error instead of None.
         let d = tempfile::tempdir().unwrap();
         let c = Cloud::with_parts(mem.clone(), "http://127.0.0.1:1", d.path().join("auth"), shell(&d));
-        assert_eq!(c.load("", None).unwrap(), None);
+        assert_eq!(c.load("", None, Span::Week).unwrap(), None);
         assert!(c.dns("z").unwrap_err().contains("No token"));
         assert!(c.save_token("short").unwrap_err().contains("look like"));
         assert!(c.save_token(&"a".repeat(40)).unwrap_err().contains("could not reach"));

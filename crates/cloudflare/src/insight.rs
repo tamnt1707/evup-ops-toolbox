@@ -1,6 +1,6 @@
 //! What is slow or failing: a database's heaviest queries and a Worker's outcomes and CPU time.
 use crate::client::{check_id, checked, text};
-use crate::stats::{count, window};
+use crate::stats::count;
 use crate::{Cf, Client};
 use serde_json::Value;
 
@@ -48,16 +48,15 @@ impl Client {
             "d1QueriesAdaptiveGroups(limit: {TOP}, filter: {{date_geq: $from, date_leq: $to, databaseId: \"{id}\"}}, orderBy: [sum_rowsRead_DESC]) \
              {{ count sum {{ rowsRead rowsWritten }} avg {{ queryDurationMs }} dimensions {{ query }} }}"
         );
-        let rows = self.account_rows(account, &node, &window())?;
+        let rows = self.span_rows(account, &node)?;
         Ok(rows.iter().map(|r| query(r, &r["dimensions"]["query"], "count", (&r["sum"], "rowsRead"), (&r["sum"], "rowsWritten"), &r["avg"]["queryDurationMs"])).collect())
     }
 
     pub fn worker_health(&self, account: &str, script: &str) -> Result<Health, String> {
         let script = checked(script)?;
-        let dates = window();
         let run = |fields: &str| {
             let node = format!("workersInvocationsAdaptive(limit: 100, filter: {{date_geq: $from, date_leq: $to, scriptName: \"{script}\"}}) {{ {fields} }}");
-            self.account_rows(account, &node, &dates)
+            self.span_rows(account, &node)
         };
         let outcomes = run("sum { requests } dimensions { status }")?;
         let times = run("quantiles { cpuTimeP50 cpuTimeP99 }")?;
@@ -71,9 +70,7 @@ impl Client {
 impl Cf {
     fn last_days(&self, account: &str, sql: &str) -> Result<Vec<Value>, String> {
         check_id(account)?;
-        let dates = window();
-        let from = format!("{}T00:00:00Z", dates.first().map_or("", String::as_str));
-        let to = format!("{}T23:59:59Z", dates.last().map_or("", String::as_str));
+        let (from, to) = self.span.range();
         self.query(account, None, sql, &from, &to)
     }
 
@@ -115,7 +112,7 @@ mod tests {
         std::fs::set_permissions(&bin, std::fs::Permissions::from_mode(0o755)).unwrap();
         let shell = Shell { path: format!("{}:/usr/bin:/bin", d.path().display()), cwd: d.path().into() };
         let found = shell.find("cf").unwrap();
-        (d, Cf { shell, bin: found })
+        (d, Cf { shell, bin: found, span: Default::default() })
     }
 
     #[test]

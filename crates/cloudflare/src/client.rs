@@ -1,3 +1,4 @@
+use crate::Span;
 use ops_core::tr;
 use serde_json::Value;
 use std::time::Duration;
@@ -181,6 +182,8 @@ pub struct Client {
     base: String,
     token: String,
     agent: ureq::Agent,
+    /// What the statistics cover.
+    pub(crate) span: Span,
 }
 
 impl Client {
@@ -198,7 +201,16 @@ impl Client {
             .max_redirects_will_error(false)
             .build()
             .new_agent();
-        Client { base: base.to_string(), token: token.to_string(), agent }
+        Client { base: base.to_string(), token: token.to_string(), agent, span: Span::default() }
+    }
+
+    pub fn span(&self) -> Span {
+        self.span
+    }
+
+    pub fn over(mut self, span: Span) -> Client {
+        self.span = span;
+        self
     }
 
     pub(crate) fn get(&self, path: &str) -> Result<Value, (u16, String)> {

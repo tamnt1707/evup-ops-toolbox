@@ -2,6 +2,7 @@
 //!
 //! - Wrangler hands out its token (`wrangler auth token`), so the REST client is used as usual.
 //! - `cf` keeps its credentials to itself, so resources are listed by running its `list` commands.
+use crate::Span;
 use crate::client::{check_id, checked, day, dns_row, info, row, text, Account, Kind, Row, Section};
 use ops_core::{run_with, tr, CmdOutput, OnLine};
 use serde_json::Value;
@@ -154,6 +155,8 @@ fn total_pages(stderr: &str) -> Option<u64> {
 pub struct Cf {
     pub shell: Shell,
     pub bin: String,
+    /// What the statistics cover.
+    pub span: Span,
 }
 
 impl Cf {
@@ -198,12 +201,17 @@ impl Cf {
     /// `zone` narrows the scope to one domain; the endpoint refuses a `zoneTag` condition in the SQL itself.
     pub(crate) fn query(&self, account: &str, zone: Option<&str>, sql: &str, from: &str, to: &str) -> Result<Vec<Value>, String> {
         let (scope, tag) = zone.map_or(("--scope-account-tag", account), |z| ("--scope-zone-tag", z));
-        let args = ["analytics", "sql", "post", scope, tag, "--time-range-start", from, "--time-range-end", to, "--query", sql];
+        let sql = self.span.sql(sql);
+        let args = ["analytics", "sql", "post", scope, tag, "--time-range-start", from, "--time-range-end", to, "--query", &sql];
         let out = self.shell.run(&self.bin, &args, LIST_TIMEOUT, Some(account), None)?;
         if !out.status_ok {
             return Err(last_line(&out.stderr));
         }
         let rows = json_in(&out.stdout).and_then(|v| v.get("data").and_then(Value::as_array).cloned());
+        let rows = rows.map(|mut rows| {
+            rows.iter_mut().for_each(|r| self.span.relabel(r, "day"));
+            rows
+        });
         rows.ok_or_else(|| tr!("cf did not return JSON", "cf không trả về JSON"))
     }
 
@@ -312,7 +320,7 @@ case "$*" in
 esac"#;
         let (_d, shell, bin) = fake("cf", script);
         assert_eq!(shell.cf_accounts(&bin).unwrap(), [Account { id: "a1".into(), name: "Me".into() }]);
-        let cf = Cf { shell, bin };
+        let cf = Cf { shell, bin, span: Default::default() };
         let rows = cf.section("a1", Kind::Workers).rows.unwrap();
         assert_eq!(rows.iter().map(|r| r.title.as_str()).collect::<Vec<_>>(), ["a", "a1-b"]);
         assert_eq!(rows[1].detail, "modified 2026-12-01");
@@ -336,7 +344,7 @@ case "$*" in
 esac"#;
         let (_d, shell, bin) = fake("cf", script);
         assert_eq!(shell.cf_accounts(&bin).unwrap().len(), 1);
-        let cf = Cf { shell, bin };
+        let cf = Cf { shell, bin, span: Default::default() };
         assert_eq!(cf.section("a1", Kind::Queues).rows.unwrap().len(), 1);
         assert_eq!(cf.section("a1", Kind::Tunnels).rows.unwrap()[0].detail, "healthy");
         assert_eq!(cf.section("a1", Kind::Pages).rows.unwrap().len(), 1);
@@ -354,7 +362,7 @@ case "$*" in
   *) echo '{"data":[]}';;
 esac"#;
         let (_d, shell, bin) = fake("cf", script);
-        let cf = Cf { shell, bin };
+        let cf = Cf { shell, bin, span: Default::default() };
         let info = cf.item("a1", Kind::D1, "db-1").unwrap();
         let keys: Vec<&str> = info.iter().map(|f| f.0.as_str()).collect();
         assert_eq!(keys, ["file_size", "read_replication.mode", "uuid"], "owner blobs and nulls are left out");
@@ -362,7 +370,7 @@ esac"#;
 
         let zone = cf.usage("a1", Kind::Zones, "z1").unwrap();
         assert_eq!(zone.series.len(), 2);
-        assert!(zone.series.iter().all(|s| s.days.len() == crate::DAYS as usize));
+        assert!(zone.series.iter().all(|s| s.days.len() == crate::Span::Week.labels().len()));
 
         // A refused storage query keeps the daily figures and says why.
         let kv = cf.usage("a1", Kind::Kv, "ns1").unwrap();
@@ -380,7 +388,7 @@ esac"#;
     #[test]
     fn analytics_queries_never_weight_the_samples_themselves() {
         let (d, shell, bin) = fake("cf", "case \"$*\" in analytics*) echo \"$*\" >> sql; echo '{\"data\":[]}';; *) echo '[]';; esac");
-        let cf = Cf { shell, bin };
+        let cf = Cf { shell, bin, span: Default::default() };
         cf.workers_stats("a1").unwrap();
         cf.traffic_stats("a1").unwrap();
         cf.storage_stats("a1").unwrap();

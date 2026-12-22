@@ -2,7 +2,7 @@
 use ops_app::cloud::{Cloud, Page};
 use ops_app::dashboard::{self, Chart};
 use ops_app::Paths;
-use ops_cloudflare::{Kind, LogQuery, Row, MAX_LOG_EVENTS, MAX_LOG_HOURS};
+use ops_cloudflare::{Kind, LogQuery, Row, Span, MAX_LOG_EVENTS, MAX_LOG_HOURS};
 use rmcp::handler::server::wrapper::Parameters;
 use rmcp::{schemars, tool, tool_handler, tool_router, ServerHandler};
 use serde::Deserialize;
@@ -18,6 +18,8 @@ pub struct Server {
 pub struct AccountArgs {
     /// Cloudflare account name or id. Defaults to the first account.
     account: Option<String>,
+    /// Period of the statistics: 24h, 7d or 30d. Default 7d.
+    range: Option<String>,
 }
 
 #[derive(Deserialize, schemars::JsonSchema)]
@@ -25,6 +27,8 @@ pub struct ListArgs {
     /// One of: domains, workers, pages, d1, r2, kv, queues, durable_objects, tunnels.
     service: String,
     account: Option<String>,
+    /// Period of the statistics: 24h, 7d or 30d. Default 7d.
+    range: Option<String>,
 }
 
 #[derive(Deserialize, schemars::JsonSchema)]
@@ -34,6 +38,8 @@ pub struct ResourceArgs {
     /// The resource's name or id, as cloudflare_list shows it.
     resource: String,
     account: Option<String>,
+    /// Period of the statistics: 24h, 7d or 30d. Default 7d.
+    range: Option<String>,
 }
 
 #[derive(Deserialize, schemars::JsonSchema, Default)]
@@ -70,6 +76,13 @@ fn kind(service: &str) -> Result<Kind, String> {
         "tunnels" => Kind::Tunnels,
         _ => return Err(format!("unknown service '{service}': use domains, workers, pages, d1, r2, kv, queues, durable_objects or tunnels")),
     })
+}
+
+fn span(range: Option<&str>) -> Result<Span, String> {
+    match range {
+        None => Ok(Span::Week),
+        Some(r) => Span::from_name(r).ok_or_else(|| format!("unknown range '{r}': use 24h, 7d or 30d")),
+    }
 }
 
 fn charts(list: &[Chart]) -> Vec<Value> {
@@ -110,57 +123,69 @@ impl Server {
         found.map(|a| (a.id.clone(), a.name.clone())).ok_or_else(|| format!("no such account; this login sees: {names}"))
     }
 
-    fn page(&self, account: &str, tab: Option<Kind>) -> Result<Page, String> {
+    fn page(&self, account: &str, tab: Option<Kind>, span: Span) -> Result<Page, String> {
         // Agents ask again to see what changed, so nothing is served from an earlier call.
         self.cloud.forget();
-        self.cloud.load(account, tab)?.ok_or_else(|| "Cloudflare is not connected".to_string())
+        self.cloud.load(account, tab, span)?.ok_or_else(|| "Cloudflare is not connected".to_string())
     }
 
     fn overview(&self, args: AccountArgs) -> Result<Value, String> {
+        let span = span(args.range.as_deref())?;
         let (id, name) = self.account(args.account.as_deref())?;
-        let page = self.page(&id, None)?;
+        let page = self.page(&id, None, span)?;
         let plan = page.plan.as_ref().map(dashboard::plan_view).unwrap_or_default();
-        let tiles: Vec<Value> = dashboard::tiles(&page.stats).into_iter().map(|t| json!({ "name": t.label, "value": t.value, "note": t.note })).collect();
+        let tiles: Vec<Value> = dashboard::tiles(&page.stats, span).into_iter().map(|t| json!({ "name": t.label, "value": t.value, "note": t.note })).collect();
         let used: Vec<Value> = plan.meters.iter().map(|m| json!({ "name": m.label, "used": m.value })).collect();
         Ok(json!({
             "account": name,
             "plan": { "name": plan.title, "period": plan.period, "usage": used, "error": plan.error },
             "totals": tiles,
-            "charts": charts(&dashboard::charts(&page.stats)),
+            "charts": charts(&dashboard::charts(&page.stats, span)),
         }))
     }
 
     fn list(&self, args: ListArgs) -> Result<Value, String> {
         let kind = kind(&args.service)?;
+        let span = span(args.range.as_deref())?;
         let (id, name) = self.account(args.account.as_deref())?;
-        let page = self.page(&id, Some(kind))?;
+        let page = self.page(&id, Some(kind), span)?;
         let section = page.section.ok_or_else(|| "nothing was loaded".to_string())?;
         let found = section.rows?;
-        let mut compared = dashboard::charts(&page.stats);
+        let mut compared = dashboard::charts(&page.stats, span);
         compared.retain(|c| c.service == kind);
         if let Some(codes) = &page.status {
-            compared.extend(dashboard::status_charts(codes, &found, None));
+            compared.extend(dashboard::status_charts(codes, &found, None, span));
         }
-        compared.extend(dashboard::tab_charts(kind, &found, &page.rankings));
-        Ok(json!({ "account": name, "resources": rows(&found), "last_7_days": charts(&compared) }))
+        if let Some(security) = &page.security {
+            compared.extend(dashboard::security_charts(security, &found, None, span));
+        }
+        compared.extend(dashboard::tab_charts(kind, &found, &page.rankings, span));
+        Ok(json!({ "account": name, "resources": rows(&found), "range": span.name(), "charts": charts(&compared) }))
     }
 
     fn resource(&self, args: ResourceArgs) -> Result<Value, String> {
         let kind = kind(&args.service)?;
+        let span = span(args.range.as_deref())?;
         let (id, name) = self.account(args.account.as_deref())?;
-        let found = self.page(&id, Some(kind))?.section.ok_or_else(|| "nothing was loaded".to_string())?.rows?;
+        let found = self.page(&id, Some(kind), span)?.section.ok_or_else(|| "nothing was loaded".to_string())?.rows?;
         let row = found
             .iter()
             .find(|r| r.id == args.resource || r.title == args.resource)
             .ok_or_else(|| format!("no '{}' among: {}", args.resource, found.iter().map(|r| r.title.as_str()).collect::<Vec<_>>().join(", ")))?;
-        let d = self.cloud.detail(kind, &row.id)?;
+        let d = self.cloud.detail(kind, &row.id, span)?;
+        // Who deployed is left out: an agent needs what and when.
+        let deployments: Vec<Value> = d.deployments.iter().map(|x| json!({ "at": x.at, "source": x.source, "message": x.message, "versions": x.versions })).collect();
+        let certificates: Vec<Value> = d.certificates.iter().map(|c| json!({ "type": c.kind, "status": c.status, "hosts": c.hosts, "expires": c.expires, "days_left": c.days_left })).collect();
         let queries: Vec<Value> = d.queries.iter().map(|q| json!({ "sql": q.label, "cost": q.value })).collect();
         Ok(json!({
             "account": name,
             "name": row.title,
             "facts": pairs(d.fields.iter().map(|f| (&f.0, &f.1))),
             "connections": pairs(d.links.iter().map(|f| (&f.0, &f.1))),
-            "last_7_days": charts(&d.charts),
+            "range": span.name(),
+            "charts": charts(&d.charts),
+            "deployments": deployments,
+            "certificates": certificates,
             "heaviest_queries": queries,
             "dns_records": rows(&d.records),
             "could_not_read": d.errors,
@@ -224,17 +249,17 @@ impl Server {
 
 #[tool_router]
 impl Server {
-    #[tool(description = "Cloudflare overview: plan and quota use, request and error totals, last 7 days.", annotations(read_only_hint = true))]
+    #[tool(description = "Cloudflare overview: plan and quota use, request and error totals over 24h, 7d or 30d.", annotations(read_only_hint = true))]
     async fn cloudflare_overview(&self, Parameters(args): Parameters<AccountArgs>) -> Result<String, String> {
         self.run(|s| s.overview(args)).await
     }
 
-    #[tool(description = "List the resources of one Cloudflare service and compare them over the last 7 days.", annotations(read_only_hint = true))]
+    #[tool(description = "List the resources of one Cloudflare service and compare them over 24h, 7d or 30d.", annotations(read_only_hint = true))]
     async fn cloudflare_list(&self, Parameters(args): Parameters<ListArgs>) -> Result<String, String> {
         self.run(|s| s.list(args)).await
     }
 
-    #[tool(description = "Everything about one Cloudflare resource: facts, health, what it is connected to, heaviest D1 queries, DNS records, response codes.", annotations(read_only_hint = true))]
+    #[tool(description = "Everything about one Cloudflare resource: facts, health, what it is connected to, latest deployments, certificates, heaviest D1 queries, DNS records, response codes and security events.", annotations(read_only_hint = true))]
     async fn cloudflare_resource(&self, Parameters(args): Parameters<ResourceArgs>) -> Result<String, String> {
         self.run(|s| s.resource(args)).await
     }

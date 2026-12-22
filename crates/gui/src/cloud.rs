@@ -1,8 +1,9 @@
 //! Cloudflare page: connects `CloudForm` (Slint global) to `ops_app::cloud`. Network calls run on background threads.
-use crate::{AppWindow, CloudBar, CloudChart, CloudForm, CloudMeter, CloudRow, CloudSection, CloudTile};
+use crate::{AppWindow, CloudBar, CloudChart, CloudForm, CloudLog, CloudMeter, CloudRow, CloudSection, CloudTile};
 use ops_app::cloud::{Cloud, Connect, Page};
 use ops_app::dashboard::{self, Shape};
-use ops_cloudflare::{Kind, Row, Tool};
+use ops_app::records::{self, LogLine};
+use ops_cloudflare::{Kind, LogQuery, Row, Span, Tool, MAX_LOG_EVENTS};
 use ops_core::OnLine;
 use slint::{ComponentHandle, Model, ModelRc, SharedString, VecModel};
 use std::cell::RefCell;
@@ -11,9 +12,11 @@ use std::sync::atomic::{AtomicU64, Ordering};
 /// Sequence number of the latest load; older results are dropped.
 static LOAD_GEN: AtomicU64 = AtomicU64::new(0);
 static DETAIL_GEN: AtomicU64 = AtomicU64::new(0);
+static LOG_GEN: AtomicU64 = AtomicU64::new(0);
 
 thread_local! {
     static ACCOUNT_IDS: RefCell<Vec<String>> = const { RefCell::new(Vec::new()) };
+    static LOG_LINES: RefCell<Vec<LogLine>> = const { RefCell::new(Vec::new()) };
 }
 
 fn rows(v: Vec<Row>) -> ModelRc<CloudRow> {
@@ -77,6 +80,91 @@ fn reset(ui: &AppWindow) {
         .collect();
     g.set_sections(ModelRc::new(VecModel::from(sections)));
     g.set_overview_loaded(false);
+    g.set_log_loaded(false);
+    g.set_log_error("".into());
+    show_logs(&g, Vec::new());
+}
+
+fn span_of(g: &CloudForm) -> Span {
+    Span::ALL.get(g.get_span_index().max(0) as usize).copied().unwrap_or_default()
+}
+
+fn pairs(list: Vec<(String, String)>) -> ModelRc<CloudRow> {
+    let v: Vec<CloudRow> = list.into_iter().map(|(k, v)| CloudRow { id: "".into(), title: k.into(), detail: v.into() }).collect();
+    ModelRc::new(VecModel::from(v))
+}
+
+fn charts_model(list: Vec<dashboard::Chart>) -> ModelRc<CloudChart> {
+    ModelRc::new(VecModel::from(list.into_iter().map(chart_model).collect::<Vec<_>>()))
+}
+
+fn account_of(g: &CloudForm) -> String {
+    ACCOUNT_IDS.with(|ids| ids.borrow().get(g.get_account_index().max(0) as usize).cloned()).unwrap_or_default()
+}
+
+fn show_logs(g: &CloudForm, lines: Vec<LogLine>) {
+    let shown: Vec<CloudLog> = lines.iter().map(|l| CloudLog { title: l.title.as_str().into(), detail: l.detail.as_str().into(), bad: l.bad }).collect();
+    g.set_log_lines(ModelRc::new(VecModel::from(shown)));
+    LOG_LINES.with(|l| *l.borrow_mut() = lines);
+}
+
+/// Read the logs the filter asks for. The Worker names for the filter come along.
+fn load_logs(ui: &AppWindow, cloud: &Cloud) {
+    let g = ui.global::<CloudForm>();
+    let account = account_of(&g);
+    let chosen = usize::try_from(g.get_log_worker_index()).ok().filter(|i| *i > 0).and_then(|i| g.get_log_workers().row_data(i));
+    let query = LogQuery {
+        worker: chosen.map(|w| w.to_string()),
+        hours: span_of(&g).hours(),
+        errors_only: g.get_log_errors_only(),
+        search: Some(g.get_log_search().to_string()).filter(|s| !s.is_empty()),
+        limit: MAX_LOG_EVENTS,
+    };
+    g.set_log_busy(true);
+    g.set_log_error("".into());
+    let gen = LOG_GEN.fetch_add(1, Ordering::SeqCst) + 1;
+    let (weak, cloud) = (ui.as_weak(), cloud.clone());
+    std::thread::spawn(move || {
+        let names = cloud.worker_names(&account);
+        let events = cloud.logs(&account, &query);
+        let _ = weak.upgrade_in_event_loop(move |ui| {
+            if LOG_GEN.load(Ordering::SeqCst) != gen {
+                return;
+            }
+            let g = ui.global::<CloudForm>();
+            g.set_log_busy(false);
+            g.set_log_loaded(true);
+            if let Ok(names) = names {
+                let all: SharedString = ops_core::tr!("All Workers", "Tất cả Worker").into();
+                let list: Vec<SharedString> = std::iter::once(all).chain(names.iter().map(|n| n.as_str().into())).collect();
+                let index = query.worker.as_ref().and_then(|w| names.iter().position(|n| n == w)).map_or(0, |i| i + 1);
+                g.set_log_workers(ModelRc::new(VecModel::from(list)));
+                g.set_log_worker_index(index as i32);
+            }
+            match events {
+                Ok(events) => show_logs(&g, records::log_lines(&events)),
+                Err(e) => {
+                    show_logs(&g, Vec::new());
+                    g.set_log_error(e.into());
+                }
+            }
+        });
+    });
+}
+
+/// Empty the panel about one resource and give it a title.
+fn clear_detail(g: &CloudForm, title: SharedString) {
+    DETAIL_GEN.fetch_add(1, Ordering::SeqCst);
+    g.set_detail_title(title);
+    g.set_detail_busy(false);
+    g.set_detail_error("".into());
+    g.set_detail_worker("".into());
+    g.set_detail_fields(rows(Vec::new()));
+    g.set_detail_records(rows(Vec::new()));
+    g.set_detail_links(rows(Vec::new()));
+    g.set_detail_extra(rows(Vec::new()));
+    g.set_detail_queries(meters(Vec::new()));
+    g.set_detail_charts(charts_model(Vec::new()));
 }
 
 fn show(ui: &AppWindow, page: Option<Page>) {
@@ -91,7 +179,8 @@ fn show(ui: &AppWindow, page: Option<Page>) {
     g.set_accounts(ModelRc::new(VecModel::from(names)));
     g.set_account_index(index as i32);
     g.set_auth(page.auth.name().into());
-    let charts = dashboard::charts(&page.stats);
+    let span = span_of(&g);
+    let charts = dashboard::charts(&page.stats, span);
     match page.section {
         None => {
             let plan = page.plan.as_ref().map(dashboard::plan_view).unwrap_or_default();
@@ -100,7 +189,7 @@ fn show(ui: &AppWindow, page: Option<Page>) {
             g.set_plan_other(plan.other.into());
             g.set_plan_error(plan.error.into());
             g.set_plan_meters(meters(plan.meters));
-            let tiles: Vec<CloudTile> = dashboard::tiles(&page.stats)
+            let tiles: Vec<CloudTile> = dashboard::tiles(&page.stats, span)
                 .into_iter()
                 .map(|t| CloudTile { label: t.label.into(), value: t.value.into(), note: t.note.into() })
                 .collect();
@@ -109,8 +198,10 @@ fn show(ui: &AppWindow, page: Option<Page>) {
             g.set_overview_loaded(true);
         }
         Some(s) => {
-            let compared = dashboard::tab_charts(s.kind, s.rows.as_deref().unwrap_or(&[]), &page.rankings);
-            let codes = page.status.as_ref().map(|d| dashboard::status_charts(d, s.rows.as_deref().unwrap_or(&[]), None)).unwrap_or_default();
+            let compared = dashboard::tab_charts(s.kind, s.rows.as_deref().unwrap_or(&[]), &page.rankings, span);
+            let listed = s.rows.as_deref().unwrap_or(&[]);
+            let mut codes = page.status.as_ref().map(|d| dashboard::status_charts(d, listed, None, span)).unwrap_or_default();
+            codes.extend(page.security.as_ref().map(|d| dashboard::security_charts(d, listed, None, span)).unwrap_or_default());
             let own: Vec<CloudChart> = charts.into_iter().filter(|c| c.service == s.kind).chain(codes).chain(compared).map(chart_model).collect();
             let (title, error, list) = match s.rows {
                 Ok(list) => (format!("{}  ·  {}", s.kind.title(), list.len()), String::new(), list),
@@ -140,12 +231,14 @@ fn refresh(ui: &AppWindow, cloud: &Cloud, job: impl FnOnce(&Cloud) -> Result<(),
     let g = ui.global::<CloudForm>();
     g.set_busy(true);
     g.set_error("".into());
-    let account = ACCOUNT_IDS.with(|ids| ids.borrow().get(g.get_account_index().max(0) as usize).cloned()).unwrap_or_default();
+    let account = account_of(&g);
     let tab = usize::try_from(g.get_tab() - 1).ok().and_then(|i| Kind::ALL.get(i).copied());
+    let span = span_of(&g);
+    g.set_period(dashboard::period(span).into());
     let gen = LOAD_GEN.fetch_add(1, Ordering::SeqCst) + 1;
     let (weak, cloud) = (ui.as_weak(), cloud.clone());
     std::thread::spawn(move || {
-        let out = job(&cloud).and_then(|()| cloud.load(&account, tab));
+        let out = job(&cloud).and_then(|()| cloud.load(&account, tab, span));
         let _ = weak.upgrade_in_event_loop(move |ui| {
             if LOAD_GEN.load(Ordering::SeqCst) != gen {
                 return;
@@ -240,6 +333,12 @@ pub fn wire(ui: &AppWindow) {
     });
     on!(on_open_tab, |ui, c| {
         let g = ui.global::<CloudForm>();
+        if g.get_tab() < 0 {
+            if !g.get_log_loaded() && !g.get_log_busy() {
+                load_logs(&ui, c);
+            }
+            return;
+        }
         let loaded = match usize::try_from(g.get_tab() - 1) {
             Ok(i) => g.get_sections().row_data(i).is_some_and(|s| s.loaded),
             Err(_) => g.get_overview_loaded(),
@@ -251,12 +350,30 @@ pub fn wire(ui: &AppWindow) {
     on!(on_reload, |ui, c| {
         c.forget();
         reset(&ui);
-        refresh(&ui, c, |_| Ok(()))
+        refresh(&ui, c, |_| Ok(()));
+        if ui.global::<CloudForm>().get_tab() < 0 {
+            load_logs(&ui, c);
+        }
     });
     on!(on_account_changed, |ui, c| {
+        let g = ui.global::<CloudForm>();
+        g.set_log_worker_index(0);
+        g.set_log_workers(ModelRc::new(VecModel::from(Vec::<SharedString>::new())));
         reset(&ui);
-        refresh(&ui, c, |_| Ok(()))
+        refresh(&ui, c, |_| Ok(()));
+        if ui.global::<CloudForm>().get_tab() < 0 {
+            load_logs(&ui, c);
+        }
     });
+    // Another period: every tab is drawn again, from the cache where it was seen before.
+    on!(on_span_changed, |ui, c| {
+        reset(&ui);
+        refresh(&ui, c, |_| Ok(()));
+        if ui.global::<CloudForm>().get_tab() < 0 {
+            load_logs(&ui, c);
+        }
+    });
+    on!(on_load_logs, |ui, c| load_logs(&ui, c));
     on!(on_save_token, |ui, c| {
         let g = ui.global::<CloudForm>();
         let token = g.get_token().to_string();
@@ -290,19 +407,17 @@ pub fn wire(ui: &AppWindow) {
         let Some(ui) = w.upgrade() else { return };
         let g = ui.global::<CloudForm>();
         let Some(kind) = usize::try_from(g.get_tab() - 1).ok().and_then(|i| Kind::ALL.get(i).copied()) else { return };
-        g.set_detail_title(title);
-        g.set_detail_error("".into());
-        g.set_detail_fields(rows(Vec::new()));
-        g.set_detail_records(rows(Vec::new()));
-        g.set_detail_links(rows(Vec::new()));
-        g.set_detail_links_title(if kind == Kind::Workers { ops_core::tr!("Connected to", "Kết nối tới") } else { ops_core::tr!("Used by Workers", "Worker đang dùng") }.into());
-        g.set_detail_queries(meters(Vec::new()));
-        g.set_detail_charts(ModelRc::new(VecModel::from(Vec::<CloudChart>::new())));
+        clear_detail(&g, title.clone());
+        let workers = kind == Kind::Workers;
+        g.set_detail_worker(if workers { title } else { "".into() });
+        g.set_detail_links_title(if workers { ops_core::tr!("Connected to", "Kết nối tới") } else { ops_core::tr!("Used by Workers", "Worker đang dùng") }.into());
+        g.set_detail_extra_title(if workers { ops_core::tr!("Latest deployments", "Các lần deploy gần đây") } else { ops_core::tr!("Certificates", "Chứng chỉ") }.into());
+        let span = span_of(&g);
         g.set_detail_busy(true);
         let gen = DETAIL_GEN.fetch_add(1, Ordering::SeqCst) + 1;
         let (c, w, id) = (c.clone(), ui.as_weak(), id.to_string());
         std::thread::spawn(move || {
-            let out = c.detail(kind, &id);
+            let out = c.detail(kind, &id, span);
             let _ = w.upgrade_in_event_loop(move |ui| {
                 if DETAIL_GEN.load(Ordering::SeqCst) != gen {
                     return;
@@ -311,13 +426,12 @@ pub fn wire(ui: &AppWindow) {
                 g.set_detail_busy(false);
                 match out {
                     Ok(d) => {
-                        let fields: Vec<CloudRow> =
-                            d.fields.into_iter().map(|(k, v)| CloudRow { id: "".into(), title: k.into(), detail: v.into() }).collect();
-                        g.set_detail_fields(ModelRc::new(VecModel::from(fields)));
-                        g.set_detail_charts(ModelRc::new(VecModel::from(d.charts.into_iter().map(chart_model).collect::<Vec<_>>())));
+                        g.set_detail_fields(pairs(d.fields));
+                        g.set_detail_charts(charts_model(d.charts));
                         g.set_detail_records(rows(d.records));
-                        let links: Vec<CloudRow> = d.links.into_iter().map(|(k, v)| CloudRow { id: "".into(), title: k.into(), detail: v.into() }).collect();
-                        g.set_detail_links(ModelRc::new(VecModel::from(links)));
+                        g.set_detail_links(pairs(d.links));
+                        let extra = if d.certificates.is_empty() { records::deployment_lines(&d.deployments) } else { records::certificate_lines(&d.certificates) };
+                        g.set_detail_extra(pairs(extra));
                         g.set_detail_queries(meters(d.queries));
                         g.set_detail_error(d.errors.join("\n").into());
                     }
@@ -325,5 +439,28 @@ pub fn wire(ui: &AppWindow) {
                 }
             });
         });
+    });
+    let w = ui.as_weak();
+    g.on_open_log(move |index| {
+        let Some(ui) = w.upgrade() else { return };
+        let line = usize::try_from(index).ok().and_then(|i| LOG_LINES.with(|l| l.borrow().get(i).cloned()));
+        let Some(line) = line else { return };
+        let g = ui.global::<CloudForm>();
+        clear_detail(&g, line.title.into());
+        g.set_detail_fields(pairs(line.fields));
+    });
+    let (c, w) = (cloud.clone(), ui.as_weak());
+    g.on_view_logs(move |worker| {
+        let Some(ui) = w.upgrade() else { return };
+        let g = ui.global::<CloudForm>();
+        g.set_detail_title("".into());
+        g.set_tab(-1);
+        // The filter may not know the names yet, so it starts as this one alone.
+        let all: SharedString = ops_core::tr!("All Workers", "Tất cả Worker").into();
+        g.set_log_workers(ModelRc::new(VecModel::from(vec![all, worker])));
+        g.set_log_worker_index(1);
+        g.set_log_errors_only(false);
+        g.set_log_search("".into());
+        load_logs(&ui, &c);
     });
 }

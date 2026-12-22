@@ -5,9 +5,7 @@ use crate::client::{check_id, checked, Client, Kind};
 use ops_core::tr;
 use serde_json::{json, Value};
 use std::collections::BTreeMap;
-use std::time::{SystemTime, UNIX_EPOCH};
 
-pub const DAYS: u64 = 7;
 /// GraphQL caps the number of zones in one `zoneTag_in` filter.
 const MAX_ZONES: usize = 10;
 
@@ -74,13 +72,6 @@ pub(crate) fn date(days: u64) -> String {
     let m = if mp < 10 { mp + 3 } else { mp - 9 };
     let y = yoe + era * 400 + i64::from(m <= 2);
     format!("{y:04}-{m:02}-{d:02}")
-}
-
-/// The last `DAYS` days, oldest first, ending today (UTC).
-/// The dates the statistics cover, oldest first.
-pub fn window() -> Vec<String> {
-    let today = SystemTime::now().duration_since(UNIX_EPOCH).map(|d| d.as_secs() / 86_400).unwrap_or(0);
-    (0..DAYS).rev().map(|i| date(today.saturating_sub(i))).collect()
 }
 
 /// Permission failures get an actionable message; anything else is passed through.
@@ -154,6 +145,27 @@ impl Client {
         }
     }
 
+    /// A query written for days, run over the chosen span.
+    pub(crate) fn spanned(&self, query: &str, variables: Value) -> Result<Value, String> {
+        let mut v = self.post_query("/graphql", &json!({ "query": self.span.graphql(query), "variables": variables }))?;
+        self.span.relabel(&mut v, "date");
+        Ok(v)
+    }
+
+    /// Like `account_rows`, over the chosen span.
+    pub(crate) fn span_rows(&self, account: &str, body: &str) -> Result<Vec<Value>, String> {
+        check_id(account)?;
+        let query = format!(
+            "query($account: string!, $from: Date!, $to: Date!) {{ viewer {{ accounts(filter: {{accountTag: $account}}) {{ rows: {body} }} }} }}"
+        );
+        let (from, to) = self.span.graphql_range();
+        let v = self.spanned(&query, json!({ "account": account, "from": from, "to": to }))?;
+        if let Some(m) = v["errors"][0]["message"].as_str() {
+            return Err(explain(m, "Account → Account Analytics → Read"));
+        }
+        Ok(v.pointer("/data/viewer/accounts/0/rows").and_then(Value::as_array).cloned().unwrap_or_default())
+    }
+
     pub(crate) fn account_rows(&self, account: &str, body: &str, dates: &[String]) -> Result<Vec<Value>, String> {
         check_id(account)?;
         let query = format!(
@@ -165,19 +177,17 @@ impl Client {
     }
 
     fn workers_on(&self, account: &str, dates: &[String]) -> Result<Workers, String> {
-        let rows = self.account_rows(
+        let rows = self.span_rows(
             account,
             "workersInvocationsAdaptive(limit: 10000, filter: {date_geq: $from, date_leq: $to}) { sum { requests errors } dimensions { date scriptName } }",
-            dates,
         )?;
         Ok(workers_from(dates, &rows))
     }
 
-    fn storage_on(&self, account: &str, dates: &[String]) -> Result<Vec<(String, u64)>, String> {
-        let rows = self.account_rows(
+    fn storage_on(&self, account: &str) -> Result<Vec<(String, u64)>, String> {
+        let rows = self.span_rows(
             account,
             "r2StorageAdaptiveGroups(limit: 10000, filter: {date_geq: $from, date_leq: $to}) { max { payloadSize } dimensions { date bucketName } }",
-            dates,
         )?;
         Ok(storage_from(&rows))
     }
@@ -186,11 +196,14 @@ impl Client {
         let mut rows = Vec::new();
         for chunk in zones.chunks(MAX_ZONES) {
             chunk.iter().try_for_each(|z| check_id(z))?;
-            let v = self.graphql(
+            let (from, to) = self.span.graphql_range();
+            let v = self.spanned(
                 "query($zones: [string!], $from: Date!, $to: Date!) { viewer { zones(filter: {zoneTag_in: $zones}) { rows: httpRequests1dGroups(limit: 100, filter: {date_geq: $from, date_leq: $to}) { sum { requests bytes } dimensions { date } } } } }",
-                json!({ "zones": chunk, "from": dates.first(), "to": dates.last() }),
-                "Zone → Analytics → Read",
+                json!({ "zones": chunk, "from": from, "to": to }),
             )?;
+            if let Some(m) = v["errors"][0]["message"].as_str() {
+                return Err(explain(m, "Zone → Analytics → Read"));
+            }
             for zone in v.pointer("/data/viewer/zones").and_then(Value::as_array).into_iter().flatten() {
                 rows.extend(zone.get("rows").and_then(Value::as_array).cloned().unwrap_or_default());
             }
@@ -198,29 +211,29 @@ impl Client {
         Ok(by_day(dates, &rows, ("sum", "bytes")))
     }
 
-    // Statistics of the last `DAYS` days, one call per part so a page only asks for what it shows.
+    // Statistics over the span, one call per part so a page only asks for what it shows.
 
     pub fn workers_stats(&self, account: &str) -> Result<Workers, String> {
-        self.workers_on(account, &window())
+        self.workers_on(account, &self.span.labels())
     }
 
     pub fn traffic_stats(&self, zones: &[String]) -> Result<Vec<Day>, String> {
-        self.traffic_on(zones, &window())
+        self.traffic_on(zones, &self.span.labels())
     }
 
     pub fn storage_stats(&self, account: &str) -> Result<Vec<(String, u64)>, String> {
-        self.storage_on(account, &window())
+        self.storage_on(account)
     }
 
     /// Daily figures of one resource. `id` is the script or bucket name for Workers and R2.
     pub fn usage(&self, account: &str, kind: Kind, id: &str) -> Result<Usage, String> {
         check_id(account)?;
         let id = checked(id)?;
-        let dates = window();
+        let dates = self.span.labels();
         // All resources of a dataset in one answer; ours are picked here, so the id never enters the query.
         let rows = |node: &str, fields: &str, key: &str| -> Result<Vec<Value>, String> {
             let body = format!("{node}(limit: 10000, filter: {{date_geq: $from, date_leq: $to}}) {{ {fields} }}");
-            Ok(self.account_rows(account, &body, &dates)?.into_iter().filter(|r| dim(r, key) == id).collect())
+            Ok(self.span_rows(account, &body)?.into_iter().filter(|r| dim(r, key) == id).collect())
         };
         let daily = |rows: &[Value], metric: Metric, fields: &[&str]| Series {
             metric,
@@ -312,36 +325,32 @@ fn grouped(r: &Value) -> Value {
 }
 
 impl Cf {
-    fn rows_on(&self, account: &str, sql: &str, dates: &[String]) -> Result<Vec<Value>, String> {
+    fn rows_on(&self, account: &str, sql: &str) -> Result<Vec<Value>, String> {
         check_id(account)?;
-        let from = format!("{}T00:00:00Z", dates.first().map_or("", String::as_str));
-        let to = format!("{}T23:59:59Z", dates.last().map_or("", String::as_str));
+        let (from, to) = self.span.range();
         Ok(self.query(account, None, sql, &from, &to)?.iter().map(grouped).collect())
     }
 
     // The same statistics as `Client`; traffic covers every zone of the account.
 
     pub fn workers_stats(&self, account: &str) -> Result<Workers, String> {
-        let dates = window();
-        Ok(workers_from(&dates, &self.rows_on(account, WORKERS_SQL, &dates)?))
+        Ok(workers_from(&self.span.labels(), &self.rows_on(account, WORKERS_SQL)?))
     }
 
     pub fn traffic_stats(&self, account: &str) -> Result<Vec<Day>, String> {
-        let dates = window();
-        Ok(by_day(&dates, &self.rows_on(account, TRAFFIC_SQL, &dates)?, ("sum", "bytes")))
+        Ok(by_day(&self.span.labels(), &self.rows_on(account, TRAFFIC_SQL)?, ("sum", "bytes")))
     }
 
     pub fn storage_stats(&self, account: &str) -> Result<Vec<(String, u64)>, String> {
-        Ok(storage_from(&self.rows_on(account, STORAGE_SQL, &window())?))
+        Ok(storage_from(&self.rows_on(account, STORAGE_SQL)?))
     }
 
     /// Daily figures of one resource. `id` is the script or bucket name for Workers and R2.
     pub fn usage(&self, account: &str, kind: Kind, id: &str) -> Result<Usage, String> {
         check_id(account)?;
         let id = checked(id)?;
-        let dates = window();
-        let from = format!("{}T00:00:00Z", dates.first().map_or("", String::as_str));
-        let to = format!("{}T23:59:59Z", dates.last().map_or("", String::as_str));
+        let dates = self.span.labels();
+        let (from, to) = self.span.range();
         let zone = (kind == Kind::Zones).then_some(id);
         let run = |sql: String| self.query(account, zone, &sql, &from, &to);
         // One query per dataset: each column after `day` becomes a series.
@@ -409,13 +418,14 @@ impl Cf {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::Span;
 
     #[test]
     fn builds_the_charts_from_cf_sql_rows() {
         use std::os::unix::fs::PermissionsExt;
         let d = tempfile::tempdir().unwrap();
         let bin = d.path().join("cf");
-        let today = window().pop().unwrap();
+        let today = Span::Week.labels().pop().unwrap();
         let script = format!(
             r#"#!/bin/sh
 case "$*" in
@@ -428,7 +438,7 @@ esac
         std::fs::write(&bin, script).unwrap();
         std::fs::set_permissions(&bin, std::fs::Permissions::from_mode(0o755)).unwrap();
         let shell = crate::cli::Shell { path: "/usr/bin:/bin".into(), cwd: d.path().into() };
-        let cf = Cf { shell, bin: bin.to_string_lossy().into_owned() };
+        let cf = Cf { shell, bin: bin.to_string_lossy().into_owned(), span: Default::default() };
         let s = Stats { workers: cf.workers_stats("a1"), traffic: cf.traffic_stats("a1"), storage: cf.storage_stats("a1") };
         let w = s.workers.unwrap();
         assert_eq!(w.top, [("web".to_string(), 30), ("api".to_string(), 10)]);
@@ -442,7 +452,6 @@ esac
         assert_eq!(date(0), "1970-01-01");
         assert_eq!(date(20_805), "2026-12-18");
         assert_eq!(date(19_782), "2024-02-29");
-        assert_eq!(window().len() as u64, DAYS);
     }
 
     #[test]

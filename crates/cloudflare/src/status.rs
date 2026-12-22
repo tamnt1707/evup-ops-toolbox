@@ -1,6 +1,6 @@
 //! Which response codes each domain sent, per day.
 use crate::client::{check_id, text};
-use crate::stats::{count, window};
+use crate::stats::count;
 use crate::{Cf, Client};
 use serde_json::{json, Value};
 
@@ -23,11 +23,11 @@ fn day(zone: &str, date: String, class: u64, requests: u64) -> StatusDay {
 impl Client {
     pub fn status_days(&self, zones: &[String]) -> Result<Vec<StatusDay>, String> {
         zones.iter().try_for_each(|z| check_id(z))?;
-        let dates = window();
+        let (from, to) = self.span.graphql_range();
         let query = "query($zones: [string!], $from: Date!, $to: Date!) { viewer { zones(filter: {zoneTag_in: $zones}) { zoneTag rows: httpRequests1dGroups(limit: 100, filter: {date_geq: $from, date_leq: $to}) { sum { responseStatusMap { edgeResponseStatus requests } } dimensions { date } } } } }";
         let mut out = Vec::new();
         for chunk in zones.chunks(10) {
-            let v = self.post_query("/graphql", &json!({ "query": query, "variables": { "zones": chunk, "from": dates.first(), "to": dates.last() } }))?;
+            let v = self.spanned(query, json!({ "zones": chunk, "from": from, "to": to }))?;
             if let Some(m) = v["errors"][0]["message"].as_str() {
                 return Err(m.to_string());
             }
@@ -54,9 +54,7 @@ fn days(zone: &str, rows: &[Value]) -> Vec<StatusDay> {
 impl Cf {
     pub fn status_days(&self, account: &str) -> Result<Vec<StatusDay>, String> {
         check_id(account)?;
-        let dates = window();
-        let from = format!("{}T00:00:00Z", dates.first().map_or("", String::as_str));
-        let to = format!("{}T23:59:59Z", dates.last().map_or("", String::as_str));
+        let (from, to) = self.span.range();
         let rows = self.query(account, None, SQL, &from, &to)?;
         Ok(rows.iter().map(|r| day(&text(r, "zoneTag"), text(r, "day"), count(r, "class"), count(r, "n"))).collect())
     }

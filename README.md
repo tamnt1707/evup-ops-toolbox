@@ -19,11 +19,13 @@ A small native app for macOS and Linux for everyday DevOps chores, written in Ru
 - Namespaces, services, pods, instances and databases are scanned for you (read-only) and picked from lists.
 
 **Cloudflare (read-only)**
-- Dashboard for the last 7 days: Worker requests and errors, domain traffic, R2 storage.
+- Dashboard for the last 24 hours, 7 days or 30 days: Worker requests and errors, domain traffic, R2 storage.
+- Worker logs with errors, exceptions and stack traces, filtered by Worker or text; secrets, emails and addresses are masked. Logs reach back 7 days at most.
+- A Worker lists its latest deployments. A domain shows how long its certificates still have, and what the security rules blocked or challenged, with the most targeted paths.
 - One tab per service (domains, Workers, Pages, D1, R2, KV, Queues, Durable Objects, Tunnels), each with charts that compare its resources. A Worker shows what it is bound to (names only, never secret values), a resource shows which Workers use it, and domains show their response codes.
 - The overview shows the Workers plan and how much of its included amounts is used. The figures are summed from analytics, so they are estimates, not the bill.
 - A database also lists its heaviest queries; a Worker shows its CPU time and why requests failed.
-- Click a resource for its details (for a domain, also its DNS records) and its own 7-day charts. A tab is fetched when you open it; Refresh fetches again.
+- Click a resource for its details (for a domain, also its DNS records) and its own charts. A tab is fetched when you open it; Refresh fetches again.
 
 **Agents (MCP)**
 - `ops-toolbox-mcp` lets coding agents read what the app reads, to find out why something fails. It changes nothing. See [Use it from a coding agent](#use-it-from-a-coding-agent).
@@ -150,8 +152,8 @@ Create a **Custom Token** at <https://dash.cloudflare.com/profile/api-tokens> wi
 
 | Scope   | Permissions |
 |---------|-------------|
-| Account | Account Settings, Account Analytics, Billing, Workers Scripts, Cloudflare Pages, D1, Workers R2 Storage, Workers KV Storage, Queues, Cloudflare Tunnel, Workers Observability (logs, for agents) |
-| Zone    | Zone, DNS, Analytics |
+| Account | Account Settings, Account Analytics, Billing, Workers Scripts, Cloudflare Pages, D1, Workers R2 Storage, Workers KV Storage, Queues, Cloudflare Tunnel, Workers Observability (logs) |
+| Zone    | Zone, DNS, Analytics, SSL and Certificates |
 
 Paste it into the Cloudflare page. It is stored in the macOS Keychain, never in a file. Do not use the Global API Key. A missing permission only affects the part of the page that needs it.
 

@@ -6,6 +6,24 @@ All notable changes to this project are written here. The format follows
 
 ## [Unreleased]
 
+### Added
+
+- Cloudflare: choose the last 24 hours (by the hour), 7 days or 30 days for every chart.
+- Cloudflare: a Logs tab with recent Worker events, errors only or everything, filtered by Worker or text. Click an event for its stack trace and fields. Secrets, emails and IP addresses are masked.
+- Cloudflare Workers: the latest deployments, and a button to read that Worker's logs.
+- Cloudflare domains: days left on the certificate in the list, the certificates in the details, and the requests blocked or challenged by security rules, with the most targeted paths.
+- MCP: `range` (24h, 7d, 30d), deployments, certificates and security events.
+
+### Known limits
+
+- Over 30 days, `cf`'s analytics can start later than the period; the days before show as 0.
+- Wrangler's login is not allowed to read certificates or Worker logs; connect with `cf` or an API token.
+
+### Changed
+
+- A read-only API token also needs Zone → SSL and Certificates → Read to show certificates.
+- MCP: `cloudflare_list` and `cloudflare_resource` return `charts` with a `range`, in place of `last_7_days`.
+
 ## [0.5.0] - 2026-12-22
 
 ### Added

@@ -1,5 +1,5 @@
 //! Turns Cloudflare statistics into what the charts draw: labels, formatted values and bar ratios.
-use ops_cloudflare::{Day, Health, Kind, Query, Ranking, Row, Limit, Metric, Plan, PlanUsage, Series, Stats, Usage, Binding, StatusDay};
+use ops_cloudflare::{Day, Health, Kind, Query, Ranking, Row, Limit, Metric, Plan, PlanUsage, Series, Stats, Usage, Binding, StatusDay, Span, SecurityEvent};
 use ops_core::tr;
 
 const TOP: usize = 6;
@@ -211,8 +211,28 @@ fn bars(items: Vec<(String, u64)>, format: fn(u64) -> String) -> Vec<Bar> {
         .collect()
 }
 
-/// "2026-12-18" -> "18/12".
+/// "7 days", for titles.
+pub fn period(span: Span) -> String {
+    match span {
+        Span::Day => tr!("24 hours", "24 giờ"),
+        Span::Week => tr!("7 days", "7 ngày"),
+        Span::Month => tr!("30 days", "30 ngày"),
+    }
+}
+
+/// "per day", or per hour for the last 24 hours.
+fn per(span: Span, what: String) -> String {
+    match span.hourly() {
+        true => tr!("{what} per hour", "{what} mỗi giờ"),
+        false => tr!("{what} per day", "{what} mỗi ngày"),
+    }
+}
+
+/// "2026-12-18" -> "18/12"; the hour "2026-12-18T14" -> "14h".
 fn short_day(date: &str) -> String {
+    if let Some(hour) = date.get(11..13) {
+        return format!("{hour}h");
+    }
     match (date.get(8..10), date.get(5..7)) {
         (Some(d), Some(m)) => format!("{d}/{m}"),
         _ => date.to_string(),
@@ -241,8 +261,8 @@ fn tile(label: String, value: Option<String>, note: String) -> Tile {
     Tile { label, value: value.unwrap_or_else(|| "—".into()), note }
 }
 
-pub fn tiles(stats: &Stats) -> Vec<Tile> {
-    let week = tr!("last 7 days (UTC)", "7 ngày gần nhất (UTC)");
+pub fn tiles(stats: &Stats, span: Span) -> Vec<Tile> {
+    let week = tr!("last {} (UTC)", "{} gần nhất (UTC)", period(span));
     let w = stats.workers.as_ref().ok();
     let requests = w.map(|w| w.days.iter().map(|d| d.requests).sum::<u64>());
     let errors = w.map(|w| w.days.iter().map(|d| d.second).sum::<u64>());
@@ -347,20 +367,20 @@ pub fn plan_view(plan: &Result<PlanUsage, String>) -> PlanView {
 }
 
 /// Column charts of one resource.
-pub fn usage_charts(kind: Kind, usage: &Usage) -> Vec<Chart> {
+pub fn usage_charts(kind: Kind, usage: &Usage, span: Span) -> Vec<Chart> {
     usage
         .series
         .iter()
         .map(|Series { metric, days }| {
             let (title, format, bad): (String, fn(u64) -> String, bool) = match metric {
-                Metric::Requests if kind == Kind::D1 => (tr!("Queries per day", "Truy vấn mỗi ngày"), compact, false),
-                Metric::Requests => (tr!("Requests per day", "Request mỗi ngày"), compact, false),
-                Metric::Errors => (tr!("Errors per day", "Lỗi mỗi ngày"), compact, true),
-                Metric::Bytes => (tr!("Data served per day", "Dữ liệu đã gửi mỗi ngày"), bytes, false),
-                Metric::RowsRead => (tr!("Rows read per day", "Số dòng đọc mỗi ngày"), compact, false),
-                Metric::RowsWritten => (tr!("Rows written per day", "Số dòng ghi mỗi ngày"), compact, false),
-                Metric::Operations => (tr!("Operations per day", "Số thao tác mỗi ngày"), compact, false),
-                Metric::CpuMs => (tr!("CPU time per day (ms)", "Thời gian CPU mỗi ngày (ms)"), compact, false),
+                Metric::Requests if kind == Kind::D1 => (per(span, tr!("Queries", "Truy vấn")), compact, false),
+                Metric::Requests => (per(span, tr!("Requests", "Request")), compact, false),
+                Metric::Errors => (per(span, tr!("Errors", "Lỗi")), compact, true),
+                Metric::Bytes => (per(span, tr!("Data served", "Dữ liệu đã gửi")), bytes, false),
+                Metric::RowsRead => (per(span, tr!("Rows read", "Số dòng đọc")), compact, false),
+                Metric::RowsWritten => (per(span, tr!("Rows written", "Số dòng ghi")), compact, false),
+                Metric::Operations => (per(span, tr!("Operations", "Số thao tác")), compact, false),
+                Metric::CpuMs => (per(span, tr!("CPU time (ms)", "Thời gian CPU (ms)")), compact, false),
             };
             let bars = bars(days.iter().map(|(d, n)| (short_day(d), *n)).collect(), format);
             let shape = if *metric == Metric::Errors { Shape::Columns } else { Shape::Area };
@@ -430,7 +450,7 @@ pub fn health(h: &Health) -> (Vec<(String, String)>, Option<Chart>) {
 }
 
 /// Charts comparing the resources of one tab.
-pub fn tab_charts(kind: Kind, rows: &[Row], rankings: &Result<Vec<Ranking>, String>) -> Vec<Chart> {
+pub fn tab_charts(kind: Kind, rows: &[Row], rankings: &Result<Vec<Ranking>, String>, span: Span) -> Vec<Chart> {
     // Shares of a total read as a ring; rates and counts that are compared read as bars.
     let mut colours = Colours::default();
     let ranked = |title: String, items: Vec<(String, u64)>, format: fn(u64) -> String, bad: bool| Chart {
@@ -460,7 +480,7 @@ pub fn tab_charts(kind: Kind, rows: &[Row], rankings: &Result<Vec<Ranking>, Stri
     let rankings = match rankings {
         Ok(r) => r,
         Err(e) => {
-            out.push(Chart { error: e.clone(), ..ranked(tr!("Usage, last 7 days", "Mức dùng 7 ngày qua"), Vec::new(), compact, false) });
+            out.push(Chart { error: e.clone(), ..ranked(tr!("Usage, last {}", "Mức dùng {} qua", period(span)), Vec::new(), compact, false) });
             return out;
         }
     };
@@ -473,13 +493,13 @@ pub fn tab_charts(kind: Kind, rows: &[Row], rankings: &Result<Vec<Ranking>, Stri
     };
     for r in rankings {
         let (title, format, bad): (String, fn(u64) -> String, bool) = match r.metric {
-            Metric::CpuMs => (tr!("CPU time (ms), 7 days", "Thời gian CPU (ms), 7 ngày"), compact, false),
-            Metric::Errors => (tr!("Errors, 7 days", "Lỗi, 7 ngày"), compact, true),
-            Metric::Requests => (tr!("Requests, 7 days", "Request, 7 ngày"), compact, false),
-            Metric::Bytes => (tr!("Data served, 7 days", "Dữ liệu đã gửi, 7 ngày"), bytes, false),
-            Metric::RowsRead => (tr!("Rows read, 7 days", "Dòng đọc, 7 ngày"), compact, false),
-            Metric::RowsWritten => (tr!("Rows written, 7 days", "Dòng ghi, 7 ngày"), compact, false),
-            Metric::Operations => (tr!("Operations, 7 days", "Số thao tác, 7 ngày"), compact, false),
+            Metric::CpuMs => (tr!("CPU time (ms), {}", "Thời gian CPU (ms), {}", period(span)), compact, false),
+            Metric::Errors => (tr!("Errors, {}", "Lỗi, {}", period(span)), compact, true),
+            Metric::Requests => (tr!("Requests, {}", "Request, {}", period(span)), compact, false),
+            Metric::Bytes => (tr!("Data served, {}", "Dữ liệu đã gửi, {}", period(span)), bytes, false),
+            Metric::RowsRead => (tr!("Rows read, {}", "Dòng đọc, {}", period(span)), compact, false),
+            Metric::RowsWritten => (tr!("Rows written, {}", "Dòng ghi, {}", period(span)), compact, false),
+            Metric::Operations => (tr!("Operations, {}", "Số thao tác, {}", period(span)), compact, false),
         };
         // Domains: only those in the list, so both ways of connecting show the same ones.
         let listed_only = kind == Kind::Zones;
@@ -493,8 +513,8 @@ pub fn tab_charts(kind: Kind, rows: &[Row], rankings: &Result<Vec<Ranking>, Stri
 }
 
 /// Response codes of the listed domains, or of one of them.
-pub fn status_charts(days: &Result<Vec<StatusDay>, String>, zones: &[Row], only: Option<&str>) -> Vec<Chart> {
-    let title = tr!("Response codes, 7 days", "Mã phản hồi, 7 ngày");
+pub fn status_charts(days: &Result<Vec<StatusDay>, String>, zones: &[Row], only: Option<&str>, span: Span) -> Vec<Chart> {
+    let title = tr!("Response codes, {}", "Mã phản hồi, {}", period(span));
     let days = match days {
         Ok(d) => d,
         Err(e) => return vec![Chart { error: e.clone(), ..Chart::new(Kind::Zones, title, Shape::Stack, Vec::new()) }],
@@ -513,11 +533,12 @@ pub fn status_charts(days: &Result<Vec<StatusDay>, String>, zones: &[Row], only:
     let mut out = vec![Chart::whole(Kind::Zones, title, Shape::Stack, parts, compact)];
 
     // Every day of the week has a column, with or without errors.
-    let failed: Vec<(String, u64)> = ops_cloudflare::window()
+    let failed: Vec<(String, u64)> = span
+        .labels()
         .iter()
         .map(|date| (short_day(date), days.iter().filter(|d| d.class == 5 && &d.date == date).map(|d| d.requests).sum()))
         .collect();
-    let errors = Chart::new(Kind::Zones, tr!("Server errors (5xx) per day", "Lỗi máy chủ (5xx) mỗi ngày"), Shape::Columns, bars(failed, compact));
+    let errors = Chart::new(Kind::Zones, per(span, tr!("Server errors (5xx)", "Lỗi máy chủ (5xx)")), Shape::Columns, bars(failed, compact));
     out.push(Chart { bad: true, ..errors });
 
     if only.is_none() && zones.len() > 1 {
@@ -531,6 +552,39 @@ pub fn status_charts(days: &Result<Vec<StatusDay>, String>, zones: &[Row], only:
             by.truncate(TOP);
             out.push(Chart { bad: class == 5, ..Chart::new(Kind::Zones, title, Shape::Bars, bars(by, compact)) });
         }
+    }
+    out
+}
+
+/// What the security rules did to the listed domains, or to one of them.
+pub fn security_charts(events: &Result<Vec<SecurityEvent>, String>, zones: &[Row], only: Option<&str>, span: Span) -> Vec<Chart> {
+    let title = tr!("Security actions, {}", "Hành động bảo mật, {}", period(span));
+    let events = match events {
+        Ok(e) => e,
+        Err(e) => return vec![Chart { error: e.clone(), ..Chart::new(Kind::Zones, title, Shape::Donut, Vec::new()) }],
+    };
+    let wanted = |zone: &str| only.map_or_else(|| zones.iter().any(|z| z.id == zone), |id| id == zone);
+    let events: Vec<&SecurityEvent> = events.iter().filter(|e| wanted(&e.zone)).collect();
+    if events.is_empty() {
+        return vec![Chart::new(Kind::Zones, title, Shape::Donut, Vec::new())];
+    }
+    let totals = |key: &dyn Fn(&SecurityEvent) -> String| {
+        let mut map = std::collections::BTreeMap::<String, u64>::new();
+        events.iter().for_each(|e| *map.entry(key(e)).or_default() += e.requests);
+        let mut list: Vec<(String, u64)> = map.into_iter().collect();
+        list.sort_by(|a, b| b.1.cmp(&a.1));
+        list
+    };
+    let mut out = vec![Chart::whole(Kind::Zones, title, Shape::Donut, slices(totals(&|e| e.action.clone()), &mut Colours::default()), compact)];
+    let days: Vec<(String, u64)> = span.labels().iter().map(|d| (short_day(d), events.iter().filter(|e| &e.date == d).map(|e| e.requests).sum())).collect();
+    out.push(Chart { bad: true, ..Chart::new(Kind::Zones, per(span, tr!("Security events", "Sự kiện bảo mật")), Shape::Columns, bars(days, compact)) });
+    let mut paths = totals(&|e| e.path.clone());
+    paths.truncate(TOP);
+    out.push(Chart::new(Kind::Zones, tr!("Most targeted paths", "Đường dẫn bị nhắm nhiều nhất"), Shape::Bars, bars(paths, compact)));
+    if only.is_none() && zones.len() > 1 {
+        let mut by = totals(&|e| zones.iter().find(|z| z.id == e.zone).map_or_else(String::new, |z| z.title.clone()));
+        by.truncate(TOP);
+        out.push(Chart::new(Kind::Zones, tr!("Security events by domain", "Sự kiện bảo mật theo domain"), Shape::Bars, bars(by, compact)));
     }
     out
 }
@@ -602,13 +656,13 @@ pub fn field(key: &str, value: &str) -> Option<(String, String)> {
     Some((label, value))
 }
 
-pub fn charts(stats: &Stats) -> Vec<Chart> {
-    let errors = chart(Kind::Workers, tr!("Worker errors per day", "Lỗi Workers mỗi ngày"), &stats.workers, Shape::Columns, |w| series(&w.days, |d| d.second, compact));
+pub fn charts(stats: &Stats, span: Span) -> Vec<Chart> {
+    let errors = chart(Kind::Workers, per(span, tr!("Worker errors", "Lỗi Workers")), &stats.workers, Shape::Columns, |w| series(&w.days, |d| d.second, compact));
     vec![
-        chart(Kind::Workers, tr!("Worker requests per day", "Request Workers mỗi ngày"), &stats.workers, Shape::Area, |w| series(&w.days, |d| d.requests, compact)),
+        chart(Kind::Workers, per(span, tr!("Worker requests", "Request Workers")), &stats.workers, Shape::Area, |w| series(&w.days, |d| d.requests, compact)),
         Chart { bad: true, ..errors },
-        chart(Kind::Zones, tr!("Domain requests per day", "Request tên miền mỗi ngày"), &stats.traffic, Shape::Area, |t| series(t, |d| d.requests, compact)),
-        chart(Kind::Zones, tr!("Data served per day", "Dữ liệu đã gửi mỗi ngày"), &stats.traffic, Shape::Area, |t| series(t, |d| d.second, bytes)),
+        chart(Kind::Zones, per(span, tr!("Domain requests", "Request tên miền")), &stats.traffic, Shape::Area, |t| series(t, |d| d.requests, compact)),
+        chart(Kind::Zones, per(span, tr!("Data served", "Dữ liệu đã gửi")), &stats.traffic, Shape::Area, |t| series(t, |d| d.second, bytes)),
         share_chart(Kind::Workers, tr!("Requests by Worker", "Request theo Worker"), &stats.workers, compact, |w| w.top.clone()),
         share_chart(Kind::R2, tr!("R2 storage by bucket", "Dung lượng R2 theo bucket"), &stats.storage, bytes, |s| s.clone()),
     ]
@@ -656,11 +710,11 @@ mod tests {
         let row = |id: &str, title: &str, size: &str| Row { id: id.into(), title: title.into(), detail: "healthy".into(), info: vec![("file_size".into(), size.into())] };
         let rows = [row("a", "small", "10"), row("b", "big", "2048")];
         let rankings = Ok(vec![Ranking { metric: Metric::RowsRead, items: vec![("b".into(), 9), ("0123456789abcdef0123456789abcdef".into(), 3), ("gone-bucket".into(), 2)] }]);
-        let c = tab_charts(Kind::D1, &rows, &rankings);
+        let c = tab_charts(Kind::D1, &rows, &rankings, Span::Week);
         assert_eq!(c[0].bars[0].label, "big");
         assert_eq!(c[2].bars.iter().map(|b| b.label.as_str()).collect::<Vec<_>>(), ["big", "01234567…", "gone-bucket"]);
-        assert_eq!(tab_charts(Kind::Tunnels, &rows, &Ok(Vec::new()))[0].bars[0].value, "2  ·  100.0%");
-        assert_eq!(tab_charts(Kind::Kv, &[], &Err("denied".into()))[0].error, "denied");
+        assert_eq!(tab_charts(Kind::Tunnels, &rows, &Ok(Vec::new()), Span::Week)[0].bars[0].value, "2  ·  100.0%");
+        assert_eq!(tab_charts(Kind::Kv, &[], &Err("denied".into()), Span::Week)[0].error, "denied");
     }
 
     #[test]
@@ -707,9 +761,9 @@ mod tests {
     #[test]
     fn status_codes_count_only_listed_domains() {
         let zone = Row { id: "z1".into(), title: "a.example".into(), detail: String::new(), info: Vec::new() };
-        let date = ops_cloudflare::window().pop().unwrap();
+        let date = Span::Week.labels().pop().unwrap();
         let day = |zone: &str, class, requests| StatusDay { zone: zone.into(), date: date.clone(), class, requests };
-        let c = status_charts(&Ok(vec![day("z1", 2, 9), day("z1", 5, 1), day("other", 5, 50)]), &[zone], None);
+        let c = status_charts(&Ok(vec![day("z1", 2, 9), day("z1", 5, 1), day("other", 5, 50)]), &[zone], None, Span::Week);
         assert_eq!(c.len(), 2);
         assert_eq!(c[0].bars.iter().map(|b| (b.slot, b.share)).collect::<Vec<_>>(), [(GOOD, 0.9), (BAD, 0.1)]);
         assert_eq!((c[1].bars.len(), c[1].bars.last().unwrap().value.as_str()), (7, "1"));
@@ -738,12 +792,12 @@ mod tests {
             traffic: Err("no permission".into()),
             storage: Ok(vec![]),
         };
-        let c = charts(&stats);
+        let c = charts(&stats, Span::Week);
         assert_eq!(c[0].bars[0], Bar { label: "17/12".into(), value: "5".into(), ratio: 0.5, ..Bar::default() });
         assert!(c[0].bars[1].peak && c[1].bars.iter().all(|b| b.ratio == 0.0 && !b.peak));
         assert_eq!(c[2].error, "no permission");
         assert_eq!(c.iter().filter(|c| c.service == Kind::Workers).count(), 3);
-        let t = tiles(&stats);
+        let t = tiles(&stats, Span::Week);
         assert_eq!((t[0].value.as_str(), t[2].value.as_str(), t[3].value.as_str()), ("15", "—", "0 B"));
     }
 }

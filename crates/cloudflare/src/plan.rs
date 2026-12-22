@@ -259,7 +259,7 @@ mod tests {
         std::fs::set_permissions(&bin, std::fs::Permissions::from_mode(0o755)).unwrap();
         let shell = Shell { path: format!("{}:/usr/bin:/bin", d.path().display()), cwd: d.path().into() };
         let found = shell.find("cf").unwrap();
-        (d, Cf { shell, bin: found })
+        (d, Cf { shell, bin: found, span: Default::default() })
     }
 
     fn used(u: &PlanUsage, limit: Limit) -> Option<(u64, u64)> {

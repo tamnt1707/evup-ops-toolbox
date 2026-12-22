@@ -40,6 +40,12 @@ export struct CloudChart {
     bad: bool, // drawn in the error colour
 }
 
+export struct CloudLog {
+    title: string, // when and which Worker
+    detail: string,
+    bad: bool,
+}
+
 export struct CloudSection {
     name: string, // tab label
     title: string,
@@ -61,7 +67,9 @@ export global CloudForm {
     in-out property <[CloudSection]> sections;
     in-out property <[CloudTile]> tiles;
     in-out property <[CloudChart]> charts;
-    in-out property <int> tab; // 0 overview, i + 1 = sections[i]
+    in-out property <int> tab; // -1 logs, 0 overview, i + 1 = sections[i]
+    in-out property <int> span-index: 1; // 24h, 7d, 30d
+    in-out property <string> period: ""; // the chosen span in words
     in-out property <bool> overview-loaded;
     in property <bool> keychain; // the token goes into the macOS Keychain, else into a private file
     in-out property <string> auth; // "token", "wrangler" or "cf"
@@ -75,6 +83,16 @@ export global CloudForm {
     in-out property <string> plan-error;
     in-out property <[CloudMeter]> plan-meters;
 
+    // The log tab.
+    in-out property <[string]> log-workers; // first entry = all of them
+    in-out property <int> log-worker-index;
+    in-out property <bool> log-errors-only: true;
+    in-out property <string> log-search;
+    in-out property <[CloudLog]> log-lines;
+    in-out property <bool> log-loaded;
+    in-out property <bool> log-busy;
+    in-out property <string> log-error;
+
     // The panel about one resource; empty title = closed.
     in-out property <string> detail-title;
     in-out property <bool> detail-busy;
@@ -85,6 +103,9 @@ export global CloudForm {
     in-out property <[CloudRow]> detail-links; // title = name, detail = what is behind it
     in-out property <string> detail-links-title;
     in-out property <[CloudRow]> detail-records; // DNS records of a domain
+    in-out property <[CloudRow]> detail-extra; // a Worker's deployments or a domain's certificates
+    in-out property <string> detail-extra-title;
+    in-out property <string> detail-worker; // set when the panel is about a Worker
 
     callback load();
     callback open-tab();
@@ -96,4 +117,8 @@ export global CloudForm {
     callback install-cli(string);
     callback open-token-page();
     callback open-item(string, string); // row id, title
+    callback span-changed();
+    callback load-logs();
+    callback open-log(int);
+    callback view-logs(string); // Worker name
 }

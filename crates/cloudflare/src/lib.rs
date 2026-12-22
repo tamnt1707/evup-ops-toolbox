@@ -14,8 +14,16 @@ pub use plan::{Limit, Plan, PlanUsage, Quota, Subscription};
 mod status;
 pub use status::StatusDay;
 mod stats;
-pub use stats::{window, Day, Metric, Series, Stats, Usage, Workers, DAYS};
+pub use stats::{Day, Metric, Series, Stats, Usage, Workers};
 mod token;
+mod certificate;
+mod deploy;
+mod security;
+mod span;
+pub use certificate::Certificate;
+pub use deploy::Deployment;
+pub use security::SecurityEvent;
+pub use span::{stamp, Span};
 
 pub use cli::*;
 pub use client::*;

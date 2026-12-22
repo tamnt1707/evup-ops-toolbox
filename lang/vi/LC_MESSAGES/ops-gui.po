@@ -106,8 +106,8 @@ msgstr "Không có"
 msgid "Close"
 msgstr "Đóng"
 
-msgid "Create a Custom Token with these Read permissions:\n• Account: Account Settings, Billing, Workers Scripts, Cloudflare Pages, D1, Workers R2 Storage, Workers KV Storage, Queues, Cloudflare Tunnel, Account Analytics, Workers Observability\n• Zone: Zone, DNS, Analytics\nDo not use the Global API Key. Do not grant Edit."
-msgstr "Tạo Custom Token với các quyền Read:\n• Account: Account Settings, Billing, Workers Scripts, Cloudflare Pages, D1, Workers R2 Storage, Workers KV Storage, Queues, Cloudflare Tunnel, Account Analytics, Workers Observability\n• Zone: Zone, DNS, Analytics\nKhông dùng Global API Key. Đừng cấp quyền Edit."
+msgid "Create a Custom Token with these Read permissions:\n• Account: Account Settings, Billing, Workers Scripts, Cloudflare Pages, D1, Workers R2 Storage, Workers KV Storage, Queues, Cloudflare Tunnel, Account Analytics, Workers Observability\n• Zone: Zone, DNS, Analytics, SSL and Certificates\nDo not use the Global API Key. Do not grant Edit."
+msgstr "Tạo Custom Token với các quyền Read:\n• Account: Account Settings, Billing, Workers Scripts, Cloudflare Pages, D1, Workers R2 Storage, Workers KV Storage, Queues, Cloudflare Tunnel, Account Analytics, Workers Observability\n• Zone: Zone, DNS, Analytics, SSL and Certificates\nKhông dùng Global API Key. Đừng cấp quyền Edit."
 
 msgid "Logged in"
 msgstr "Đã đăng nhập"
@@ -277,8 +277,8 @@ msgstr "Chỉ đọc · token lưu trên máy này"
 msgid "Connecting to Cloudflare…"
 msgstr "Đang kết nối Cloudflare…"
 
-msgid "Queries that read the most rows, last 7 days"
-msgstr "Truy vấn đọc nhiều dòng nhất, 7 ngày qua"
+msgid "Queries that read the most rows, last {0}"
+msgstr "Truy vấn đọc nhiều dòng nhất, {0} qua"
 
 msgid "System theme"
 msgstr "Theo hệ thống"
@@ -288,3 +288,33 @@ msgstr "Giao diện sáng"
 
 msgid "Dark theme"
 msgstr "Giao diện tối"
+
+msgid "Errors only"
+msgstr "Chỉ lỗi"
+
+msgid "Everything"
+msgstr "Tất cả"
+
+msgid "Text to find"
+msgstr "Chữ cần tìm"
+
+msgid "Load"
+msgstr "Tải"
+
+msgid "Last 24 hours, at most 100 events. Secrets and addresses are masked."
+msgstr "24 giờ gần nhất, tối đa 100 sự kiện. Secret và địa chỉ được che."
+
+msgid "Last 7 days (logs go no further back), at most 100 events. Secrets and addresses are masked."
+msgstr "7 ngày gần nhất (log không xa hơn), tối đa 100 sự kiện. Secret và địa chỉ được che."
+
+msgid "No events"
+msgstr "Không có sự kiện"
+
+msgid "Logs"
+msgstr "Log"
+
+msgid "View logs"
+msgstr "Xem log"
+
+msgid "cf's analytics can start later than 30 days ago: days before that show as 0."
+msgstr "Số liệu của cf có thể bắt đầu muộn hơn 30 ngày trước: những ngày trước đó hiện là 0."

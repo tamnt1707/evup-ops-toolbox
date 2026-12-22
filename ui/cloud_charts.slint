@@ -18,15 +18,17 @@ export component StatTile inherits Card {
 component Columns inherits HorizontalLayout {
     in property <[CloudBar]> bars;
     in property <color> tint;
+    property <int> every: max(1, Math.ceil(root.bars.length / 8));
     spacing: 2px;
-    for b in root.bars: Rectangle {
+    for b[i] in root.bars: Rectangle {
         horizontal-stretch: 1;
         height: 130px;
         ta := TouchArea { }
         Text {
             text: b.value;
             y: 104px - column.height - 16px;
-            width: 100%;
+            x: (parent.width - self.width) / 2;
+            width: max(44px, parent.width);
             horizontal-alignment: center;
             font-size: 10px;
             color: ta.has-hover ? Theme.text : Theme.text-dim;
@@ -43,7 +45,7 @@ component Columns inherits HorizontalLayout {
         }
         // baseline
         Rectangle { y: 104px; height: 1px; width: parent.width + 2px; background: Theme.border; }
-        Text { text: b.label; y: 110px; width: 100%; horizontal-alignment: center; font-size: 10px; color: Theme.muted; }
+        if Math.mod(i, root.every) == 0: Text { text: b.label; y: 110px; x: (parent.width - self.width) / 2; width: max(36px, parent.width); horizontal-alignment: center; font-size: 10px; color: Theme.muted; }
     }
 }
 
@@ -118,7 +120,7 @@ component Area inherits Rectangle {
     }
     Rectangle { y: 104px; height: 1px; width: parent.width; background: Theme.border; }
     HorizontalLayout {
-        for b in root.data.bars: Rectangle {
+        for b[i] in root.data.bars: Rectangle {
             horizontal-stretch: 1;
             preferred-width: 0;
             ta := TouchArea { }
@@ -136,13 +138,14 @@ component Area inherits Rectangle {
             Text {
                 text: b.value;
                 y: 104px - 86px * b.ratio - 18px;
-                width: 100%;
+                x: (parent.width - self.width) / 2;
+                width: max(44px, parent.width);
                 horizontal-alignment: center;
                 font-size: 10px;
                 color: ta.has-hover ? Theme.text : Theme.text-dim;
                 visible: b.peak || ta.has-hover;
             }
-            Text { text: b.label; y: 110px; width: 100%; horizontal-alignment: center; font-size: 10px; color: Theme.muted; }
+            if Math.mod(i, max(1, Math.ceil(root.data.bars.length / 8))) == 0: Text { text: b.label; y: 110px; x: (parent.width - self.width) / 2; width: max(36px, parent.width); horizontal-alignment: center; font-size: 10px; color: Theme.muted; }
         }
     }
 }

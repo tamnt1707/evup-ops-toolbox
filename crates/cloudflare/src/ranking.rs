@@ -1,6 +1,6 @@
 //! The last days' totals of every resource of one service, so a tab can compare them.
 use crate::client::{check_id, text};
-use crate::stats::{count, window};
+use crate::stats::count;
 use crate::{Cf, Client, Kind, Metric};
 use serde_json::{json, Value};
 
@@ -90,7 +90,7 @@ impl Client {
     pub fn rankings(&self, account: &str, kind: Kind, zones: &[String]) -> Result<Vec<Ranking>, String> {
         check_id(account)?;
         let Some(s) = source(kind) else { return Ok(Vec::new()) };
-        let dates = window();
+        let (first, last) = self.span.graphql_range();
         let by_status = s.figures.iter().any(|f| f.2 == BY_STATUS);
         let fields = s.figures.iter().map(|f| f.2).collect::<Vec<_>>().join(" ");
         let status = if by_status { " status" } else { "" };
@@ -112,7 +112,7 @@ impl Client {
                 s.node
             );
             for chunk in zones.chunks(10) {
-                let v = self.post_query("/graphql", &json!({ "query": query, "variables": { "zones": chunk, "from": dates.first(), "to": dates.last() } }))?;
+                let v = self.spanned(&query, json!({ "zones": chunk, "from": first, "to": last }))?;
                 if let Some(m) = v["errors"][0]["message"].as_str() {
                     return Err(m.to_string());
                 }
@@ -122,7 +122,7 @@ impl Client {
             }
         } else {
             let node = format!("{}(limit: 10000, filter: {{date_geq: $from, date_leq: $to}}) {{ sum {{ {fields} }} dimensions {{ {}{status} }} }}", s.node, s.key);
-            rows = self.account_rows(account, &node, &dates)?.iter().map(|r| (text(&r["dimensions"], s.key), values(r))).collect();
+            rows = self.span_rows(account, &node)?.iter().map(|r| (text(&r["dimensions"], s.key), values(r))).collect();
         }
         Ok(rank(s.figures, rows))
     }
@@ -132,9 +132,7 @@ impl Cf {
     pub fn rankings(&self, account: &str, kind: Kind) -> Result<Vec<Ranking>, String> {
         check_id(account)?;
         let Some(s) = source(kind) else { return Ok(Vec::new()) };
-        let dates = window();
-        let from = format!("{}T00:00:00Z", dates.first().map_or("", String::as_str));
-        let to = format!("{}T23:59:59Z", dates.last().map_or("", String::as_str));
+        let (from, to) = self.span.range();
         let columns: Vec<String> = s.figures.iter().enumerate().map(|(i, f)| format!("{} AS v{i}", f.1)).collect();
         let only = if kind == Kind::Zones { " WHERE requestSource = 'eyeball'" } else { "" };
         let sql = format!("SELECT {} AS k, {} FROM {}{only} GROUP BY k ORDER BY v0 DESC LIMIT 1000", s.key, columns.join(", "), s.table);
